@@ -31,7 +31,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         hass,
         frontend_url_path='iris-zuordnung',
         webcomponent_name='irispico-matrix',
-        module_url=PANEL_URL + '?v=0.22.0',
+        module_url=PANEL_URL + '?v=0.23.0',
         sidebar_title='Iris',
         sidebar_icon='mdi:tag-multiple-outline',
         require_admin=True,
