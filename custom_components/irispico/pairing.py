@@ -82,6 +82,11 @@ def _digest(value):
     return hashlib.sha256(value.encode('ascii')).hexdigest()
 
 
+def _credential_hash(value, https):
+    # Keep local credentials compatible and require fresh pairing for HTTPS.
+    return _digest('https:' + value if https else value)
+
+
 def _label(value):
     if not isinstance(value, str) or not 1 <= len(value) <= 64:
         raise _invalid()
@@ -282,8 +287,8 @@ class _Pairing:
                 or any(_label_key(item.label) == key for item in reservations)):
             raise _Failure('duplicate_label', 'Dieser Gerätename ist für das Display bereits vergeben.')
 
-    async def start(self, port):
-        if port not in _PORTS:
+    async def start(self, port, *, https=False):
+        if (port is not None if https else port not in _PORTS):
             raise _forbidden()
         async with self._operation():
             now = monotonic()
@@ -300,7 +305,7 @@ class _Pairing:
                 raise _busy()
             for _ in range(8):
                 device_code = secrets.token_urlsafe(32)
-                device_hash = _digest(device_code)
+                device_hash = _credential_hash(device_code, https)
                 if not any(hmac.compare_digest(device_hash, item.device_hash) for item in self.pending):
                     break
             else:
@@ -311,7 +316,7 @@ class _Pairing:
             return {
                 'user_code': user_code,
                 'device_code': device_code,
-                'verification_uri': f'http://{_HOST}:{port}/iris-zuordnung?koppeln=1',
+                **({} if https else {'verification_uri': f'http://{_HOST}:{port}/iris-zuordnung?koppeln=1'}),
                 'expires_in': _TTL,
                 'interval': _INTERVAL,
             }
@@ -360,13 +365,13 @@ class _Pairing:
             item.label = None
             return {}
 
-    async def poll(self, device_code):
+    async def poll(self, device_code, *, https=False):
         if not isinstance(device_code, str) or not _TOKEN.fullmatch(device_code):
             raise _invalid()
         async with self._operation():
             now = monotonic()
             self.polls.take(now)
-            digest = _digest(device_code)
+            digest = _credential_hash(device_code, https)
             item = next((x for x in self.pending if hmac.compare_digest(x.device_hash, digest)), None)
             if item is None:
                 raise _Failure('expired_token', 'Gerätecode abgelaufen oder verbraucht.')
@@ -392,7 +397,7 @@ class _Pairing:
             for _ in range(8):
                 device_id = secrets.token_hex(16)
                 token = secrets.token_urlsafe(32)
-                token_hash = _digest(token)
+                token_hash = _credential_hash(token, https)
                 if (device_id not in self.devices and device_id not in self.blocked
                         and not any(hmac.compare_digest(token_hash, r['token_hash']) for r in self.devices.values())):
                     break
@@ -438,21 +443,21 @@ class _Pairing:
             self.blocked.discard(device_id)
             return {}
 
-    async def authenticate(self, token):
+    async def authenticate(self, token, *, https=False):
         """Called only inside _operation, including for device commands."""
         if not isinstance(token, str) or not _TOKEN.fullmatch(token):
             raise _forbidden()
         devices = await self._load()
-        digest = _digest(token)
+        digest = _credential_hash(token, https)
         row = next((r for r in devices.values() if hmac.compare_digest(r['token_hash'], digest)), None)
         if row is None or row['id'] in self.blocked or not self._display(row['entry_id']):
             raise _forbidden()
         return row
 
-    async def read(self, token, whole):
+    async def read(self, token, whole, *, https=False):
         async with self._operation():
             self.reads.take(monotonic())
-            row = await self.authenticate(token)
+            row = await self.authenticate(token, https=https)
             try:
                 result = catalog.build(self.hass, row['entry_id'])
                 return result if whole else result['catalog']

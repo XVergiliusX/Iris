@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry
 
 from . import catalog
-from . import pairing, home, readonly
+from . import pairing, home, readonly, reader_https
 from .const import DOMAIN
 from .matrix import async_register_commands
 
@@ -48,9 +48,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         identifiers={(DOMAIN, entry.unique_id)},
         name=entry.data[CONF_NAME],
     )
+    await reader_https.attach(hass, entry.entry_id)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Keep the registered display when unloading."""
+    """Close the optional listener after the last display unloads."""
+    await reader_https.detach(hass, entry.entry_id)
     return True

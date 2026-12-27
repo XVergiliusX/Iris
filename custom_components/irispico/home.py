@@ -50,11 +50,11 @@ class Homes:
         view = rooms.build(snap, device, layout, now.date().isoformat())
         return view
 
-    async def read(self, token):
+    async def read(self, token, *, https=False):
         pair = self.hass.data[p._DATA]
         async with pair._operation():
             pair.reads.take(p.monotonic())
-            device = await pair.authenticate(token)
+            device = await pair.authenticate(token, https=https)
             return self.project(matrix._snapshot(self.hass), device)
 
     def preview(self, did):
