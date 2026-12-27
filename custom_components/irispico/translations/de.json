@@ -1,0 +1,27 @@
+{
+  "title": "Iris",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Lesedisplay hinzufügen",
+        "description": "Die Display-ID kann nach der Einrichtung nicht geändert werden.",
+        "data": {
+          "display_id": "Display-ID",
+          "name": "Name"
+        },
+        "data_description": {
+          "display_id": "Beispiel: a",
+          "name": "Beispiel: Display A"
+        }
+      }
+    },
+    "error": {
+      "invalid_display_id": "Gib 1 bis 128 Zeichen ein, beginnend mit einem ASCII-Kleinbuchstaben. Erlaubt sind nur a-z, 0-9, Unterstriche und Bindestriche.",
+      "invalid_name": "Gib 1 bis 100 Zeichen ohne Steuerzeichen und ohne Leerraum am Anfang oder Ende ein."
+    },
+    "abort": {
+      "already_configured": "Ein Display mit dieser ID ist bereits eingerichtet.",
+      "already_in_progress": "Die Einrichtung dieser Display-ID läuft bereits."
+    }
+  }
+}

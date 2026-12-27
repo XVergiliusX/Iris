@@ -1,0 +1,27 @@
+{
+  "title": "Iris",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add read-only display",
+        "description": "The display ID cannot be changed after setup.",
+        "data": {
+          "display_id": "Display ID",
+          "name": "Name"
+        },
+        "data_description": {
+          "display_id": "Example: a",
+          "name": "Example: Display A"
+        }
+      }
+    },
+    "error": {
+      "invalid_display_id": "Enter 1 to 128 characters starting with a lowercase ASCII letter. Only a-z, 0-9, underscores and hyphens are allowed.",
+      "invalid_name": "Enter 1 to 100 characters without control characters or leading or trailing whitespace."
+    },
+    "abort": {
+      "already_configured": "A display with this ID is already configured.",
+      "already_in_progress": "Setup for this display ID is already in progress."
+    }
+  }
+}
