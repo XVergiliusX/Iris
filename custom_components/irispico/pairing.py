@@ -443,6 +443,9 @@ class _Pairing:
             del candidate[device_id]
             await self._commit(candidate)
             self.tickets.pop(device_id, None)
+            if hasattr(self, 'scenes'):
+                self.scenes.cancel(device_id, 'revoked')
+                self.scenes.runs.pop(device_id, None)
             self.blocked.discard(device_id)
             return {}
 
@@ -523,7 +526,8 @@ async def _body(request, fields, *, command=False):
         data = json.loads(raw.decode('utf-8'), object_pairs_hook=_json_object)
     except (ValueError, UnicodeError, TimeoutError, asyncio.IncompleteReadError, RecursionError):
         raise _invalid() from None
-    if type(data) is not dict or set(data) != fields or (not command and not all(type(v) is str for v in data.values())):
+    shapes = fields if isinstance(fields, tuple) else (fields,)
+    if type(data) is not dict or set(data) not in shapes or (not command and not all(type(v) is str for v in data.values())):
         raise _invalid()
     return data
 

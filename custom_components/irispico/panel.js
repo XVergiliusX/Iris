@@ -212,6 +212,24 @@ main{gap:6px;padding:6px}
 .order-heading,.order-item{display:flex;align-items:center;gap:6px;position:relative}
 .order-heading{flex-wrap:wrap;background:var(--soft);border-radius:8px;color:var(--ink)}
 .body .order-heading h3:not(:first-child){margin:0;border:0;padding:0;overflow-wrap:anywhere}
+.scene-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.scene-tabs .on,.scene-key{background:var(--soft);color:var(--ink);border-color:var(--a)}
+.scene-key{display:block;min-width:80px;text-align:center;padding:9px;border-radius:10px}
+.scene-step{display:grid;grid-template-columns:78px minmax(100px,1fr) minmax(111px,145px) 76px 34px;gap:7px;align-items:end}
+.scene-step .field{min-width:0}
+.scene-step input,.scene-step select{width:100%;padding:7px}
+.scene-step input:disabled{opacity:.35}
+@media(max-width:600px){.scene-step{grid-template-columns:75px minmax(95px,1fr) 36px;border-top:1px solid var(--line);padding-top:8px}.scene-step>*:nth-child(3){grid-column:2;grid-row:2}.scene-step>*:nth-child(4){grid-column:1;grid-row:2}.scene-step>button{grid-column:3;grid-row:1}}
+.area-header{display:flex;align-items:center;background:var(--soft);border-top:1px solid var(--line);padding-right:7px}
+.area-header .section{flex:1;background:transparent;border:0}
+
+.access-grid{display:grid;grid-template-columns:minmax(150px,1fr) repeat(3,68px);align-items:center;gap:6px}
+.access-grid>label{justify-self:center;cursor:pointer}
+.access-grid .check{margin:0;gap:5px}
+.access-grid small{display:block;overflow-wrap:anywhere}
+.access-grid>strong{font-size:13px;text-align:center}
+.access-perms{grid-column:1/-1;display:flex;gap:4px 12px;flex-wrap:wrap}
+@media(max-width:600px){.access-grid{grid-template-columns:minmax(70px,1fr) repeat(3,48px);gap:4px}.access-grid>strong{font-size:11px}.access-grid>div{overflow-wrap:anywhere}}
 .sum-options{display:flex;flex-wrap:wrap;gap:4px 12px}.sum-sources{padding:4px 8px;border-bottom:1px solid var(--line)}.sum-sources summary{font-size:13px;color:var(--a)}
 .order-heading small{margin-left:auto;padding-right:10px}
 .order-item .check{flex:1;flex-wrap:wrap;column-gap:9px;row-gap:0}
@@ -834,7 +852,9 @@ class IrisMatrix extends HTMLElement {
         }, 'section', fold ? 'chevron-right' : 'chevron-down');
         b.dataset.group = key;
         b.setAttribute('aria-expanded', String(!fold));
-        if (!side) list.append(b);
+        if (!side && name && name!==REST_GROUP)
+          list.append(add(div('area-header'),b,ib('cog-outline','Raumschaltung · '+caption(name),()=>this.areaRights(name,caption(name)))));
+        else if(!side)list.append(b);
         if(side && !fold) this.drawPaired(list,group,match);
         if (!fold)
           for (const item of group) this.row(list, item, side)
@@ -948,10 +968,189 @@ class IrisMatrix extends HTMLElement {
     for (const device of rows) {
       const d=this.displays.get(device.entry_id);
       const info=add(div('grow'),E('strong',device.label),E('small',this.target(d)));
-      list.append(add(div('paired-row'),info,btn('Schreibrechte',()=>this.access(device)),btn('Verwalten',()=>this.pairDialog())))
+      list.append(add(div('paired-row'),info,btn('Schreibrechte',()=>this.access(device)),btn('Szenen',()=>this.sceneDialog(device)),btn('Verwalten',()=>this.pairDialog())))
     }
     if(!rows.length) list.append(E('small',this.pairError?'Kopplungen nicht erreichbar.':this.search.value?'Keine passenden Kopplungen.':'Noch keine Geräte gekoppelt.','paired-row'));
     list.append(E('div','Displays','paired-head'))
+  }
+  async sceneDialog(device) {
+    const m=this.modal('Szenen · '+device.label);
+    if(this.dirty)return m.fail('Bitte erst Deine Änderungen speichern oder verwerfen.');
+    const call=request=>this.ha.callWS({type:'irispico/pair/scenes',device_id:device.id,request});
+    let data,slots,number=1,timer,waiting=false,dirty=false;
+    const tabs=div('scene-tabs'),editor=div('stack'),runbox=div('card'),note=E('small','');
+    note.setAttribute('role','status');
+    const fast=E('input');fast.type='checkbox';
+    const short=v=>{
+      const chars=Array.from(v.normalize('NFC').trim());
+      return chars.length>5?chars.slice(0,4).join('')+'.':chars.join('')
+    };
+    const selected=()=>slots.find(s=>s.slot===number);
+    const running=()=>data.run?.status==='running';
+    const updateTabs=()=>{
+      tabs.replaceChildren();
+      for(const i of [1,2,3]){
+        const s=slots.find(v=>v.slot===i), active=running() && data.run.slot===i;
+        const b=btn(i+'  '+(s?short(s.name)||'…':'–'),()=>{number=i;draw()},number===i?'on':'',active?'play':null);
+        b.title=s?.name || 'Freier Platz';
+        b.setAttribute('aria-pressed',String(number===i));
+        tabs.append(b)
+      }
+    };
+    const apply=async fn=>{
+      if(waiting)return;
+      waiting=true;
+      m.body.inert=m.foot.inert=true;
+      try{await fn()}catch(e){m.fail(e.message || 'Stand nicht bestätigt. Bitte erneut öffnen.')}
+      finally{waiting=false;m.body.inert=m.foot.inert=false}
+    };
+    const rename=()=>{dirty=true;updateTabs();updateRun()};
+    const save=btn('Speichern',()=>apply(async()=>{
+      const next=slots.map(s=>({...s,name:s.name.trim().normalize('NFC')}));
+      data=await call({action:'save',revision:data.revision,scenes:next});
+      slots=clone(data.scenes);dirty=false;this.registryPending=true;note.textContent='Gespeichert.';m.fail('');draw()
+    }),'primary','content-save-outline');
+    const play=btn('Starten',()=>apply(async()=>{
+      if(running()){
+        data=await call({action:'stop',run_id:data.run.run_id})
+      }else{
+        if(fast.checked && !window.confirm('Alle Schritte werden beschleunigt ausgeführt. Auch angeschlossene Verbraucher schalten. Jetzt starten?'))return;
+        data=await call({action:'start',slot:number,fast:fast.checked,revision:data.revision})
+      }
+      note.textContent='';m.fail('');draw()
+    }),'','play');
+    const status=E('strong','');
+    const speed=add(E('label',undefined,'check'),fast,E('span','Schnelltest · 15 Minuten in 5 Sekunden · schaltet die gewählten Geräte'));
+    const updateRun=()=>{
+      const run=data.run, active=running();
+      const names={completed:'Fertig',stopped:'Gestoppt',running:'Läuft',manual:'Manuell geändert',changed:'Zuordnung geändert',locked:'Gesperrt',unconfirmed:'Nicht bestätigt',revoked:'Widerrufen',busy:'Belegt'};
+      status.textContent=run?'Taste '+run.slot+' · '+names[run.status]+' · '+run.completed+' / '+run.total:'Keine Szene aktiv';
+      save.disabled=!dirty || active;
+      editor.inert=active;
+      if(active && play.parentElement!==m.foot) m.foot.prepend(play);
+      if(!active && play.parentElement===m.foot) status.parentElement.append(play);
+      fast.disabled=active;
+      play.disabled=!active && (dirty || !data.slots.some(s=>s.slot===number));
+      play.replaceChildren(icon(active?'stop':'play'),document.createTextNode(active?'Stopp':fast.checked?'Schnelltest starten':'Starten'));
+      play.classList.toggle('danger',active);
+      if(dirty)note.textContent='Vor dem Start Änderungen speichern.'
+    };
+    fast.onchange=updateRun;
+    const preset=(morning)=>{
+      const eid=
+        Object.keys(data.options).find(id=>!morning || data.options[id].includes('helligkeit'));
+      if(!eid)return;
+      slots.push({slot:number,name:morning?'Morgenroutine':'Szene '+number,
+        steps:morning?[10,30,75,100].map((value,i)=>({minute:i*15,entity_id:eid,function:'helligkeit',value})):
+          [{minute:0,entity_id:eid,function:'ein_aus',value:true}]});
+      dirty=true;draw()
+    };
+    const draw=()=>{
+      editor.replaceChildren();
+      updateTabs();
+      const s=selected(), targets=Object.keys(data.options);
+      if(!s){
+        const presets=div('line');
+        if(targets.length)presets.append(btn('Szene anlegen',()=>preset(false),'','plus'));
+        if(targets.some(id=>data.options[id].includes('helligkeit')))
+          presets.append(btn('Morgenroutine',()=>preset(true),'','weather-sunset-up'));
+        editor.append(E('p',targets.length?'Dieser Platz ist frei. Unbelegte Tasten bleiben auf dem Pico ausgeblendet.':'Erteile unter Schreibrechte für das Ziel Ein/Aus und Szene. Die Morgenroutine braucht zusätzlich Helligkeit.'),presets);
+        updateRun();return
+      }
+      const name=input(s.name);name.maxLength=80;
+      const preview=E('strong',short(s.name),'scene-key');
+      name.oninput=()=>{s.name=name.value;preview.textContent=short(s.name);rename()};
+      editor.append(add(div('line'),add(E('label',undefined,'field grow'),E('span','Szenenname'),name),field('Pico',preview)));
+      editor.append(E('small','Minuten ab Start in aufsteigender Folge. Gleiche Zeiten laufen nacheinander. Stopp lässt erreichte Werte bestehen.'));
+      for(const [index,step] of s.steps.entries()){
+        const minute=input(String(step.minute));minute.type='number';minute.min='0';minute.max='1440';minute.step='1';
+        minute.oninput=()=>{step.minute=minute.valueAsNumber;rename()};
+        const choices=targets.map(id=>[id,(this.entities.get(id)?.name||id)+" · "+id]);
+        if(!targets.includes(step.entity_id))choices.push([step.entity_id,'Nicht freigegeben']);
+        const target=select(choices,step.entity_id,'Gerät '+(index+1));
+        target.onchange=()=>{step.entity_id=target.value;step.function='ein_aus';step.value=true;dirty=true;draw()};
+        const opts=[['on','Ein'],['off','Aus']];
+        if(data.options[step.entity_id]?.includes('helligkeit'))opts.push(['dim','Helligkeit']);
+        const dim=step.function==='helligkeit';
+        if(dim && opts.length===2)opts.push(['dim','Gesperrt']);
+        const op=select(opts,dim?'dim':step.value?'on':'off','Aktion '+(index+1));
+        op.onchange=()=>{step.function=op.value==='dim'?'helligkeit':'ein_aus';step.value=op.value==='dim'?50:op.value==='on';dirty=true;draw()};
+        const val=input(dim?String(step.value):'');val.type='number';val.min='1';val.max='100';val.disabled=!dim;
+        val.oninput=()=>{step.value=val.valueAsNumber;rename()};
+        const del=ib('minus-circle-outline','Schritt '+(index+1)+' entfernen',()=>{s.steps.splice(index,1);dirty=true;draw()});
+        del.disabled=s.steps.length===1;
+        editor.append(add(div('scene-step'),field('Min.',minute),field('Gerät',target),field('Aktion',op),field('%',val),del))
+      }
+      const plus=btn('Schritt hinzufügen',()=>{s.steps.push({...s.steps.at(-1)});dirty=true;draw()},'','plus');
+      plus.disabled=s.steps.length>=24;
+      const clear=btn('Taste leeren',()=>{slots=slots.filter(v=>v!==s);dirty=true;draw()},'danger','delete-outline');
+      editor.append(add(div('line'),plus,clear));
+      updateRun()
+    };
+    m.body.append(E('p','Die drei Tasten gelten nur für diese Kopplung. Helligkeit kann Licht einschalten. Ein erneuter Tastendruck stoppt die noch ausstehenden Schritte.'),tabs,editor,runbox,note);
+    runbox.append(add(div('line'),status,play),speed);
+    m.foot.append(btn('Schließen',m.close),save);
+    try{
+      data=await call({action:'get'});slots=clone(data.scenes);
+      number=data.run?.status==='running'?data.run.slot:slots[0]?.slot||1;
+      draw()
+    }catch(e){return m.fail(e.message||'Szenen nicht verfügbar.')}
+    const poll=async()=>{
+      if(!m.dialog.open)return;
+      if(!waiting && !document.hidden && this.dialogs.at(-1)===m.dialog){
+        const prior=data;
+        try{
+          const fresh=await call({action:'get'});
+          if(!waiting && prior===data && m.dialog.open){
+            if(fresh.revision!==data.revision){
+              if(dirty) m.fail('Rechte oder Szenen geändert. Bitte neu öffnen.');
+              else {data=fresh;slots=clone(data.scenes);draw()}
+            } else if(!eq(fresh.run,data.run)){
+              data.run=fresh.run;updateRun();updateTabs()
+            }
+          }
+        }catch(e){play.disabled=true;note.textContent='Status nicht verfügbar. Bitte erneut öffnen.'}
+      }
+      if(m.dialog.open)timer=setTimeout(poll,running()?1000:3500)
+    };
+    timer=setTimeout(poll,1000);
+    m.dialog.addEventListener('close',()=>clearTimeout(timer),{once:true})
+  }
+  async areaRights(aid,name){
+    const m=this.modal('Raumschaltung · '+name);
+    if(this.dirty)return m.fail('Bitte erst Deine Änderungen speichern oder verwerfen.');
+    const body=div('stack');
+    m.body.append(E('p','Pro gekoppeltem Gerät aktivieren. Nur Ziele mit Ein/Aus und Raum folgen dem Raumschalter. Die Auswahl wird sofort gespeichert.'),body);
+    m.foot.append(btn('Fertig',m.close));
+    const refresh=async()=>{
+      body.replaceChildren();
+      try{
+        const {devices}=await this.ha.callWS({type:'irispico/pair/list'});
+        for(const device of devices){
+          const call=(action,extra={})=>this.ha.callWS({type:'irispico/access',device_id:device.id,action,...extra});
+          const {revision,targets,areas}=await call('get');
+          const items=Object.entries(targets).filter(([,t])=>t.area_id===aid);
+          if(!items.length)continue;
+          const box=E('input');box.type='checkbox';box.checked=areas.includes(aid);
+          const details=items.filter(([,t])=>t.room && !t.missing).map(([id,t])=>t.name+' · '+id);
+          const card=add(div('card'),add(E('label',undefined,'check'),box,E('strong',device.label)),
+            E('small',details.length?'Mit dem Raum schalten':'Keine Ziele ausgewählt. Unter Schreibrechte den Haken Raum setzen.'));
+          for(const text of details)card.append(E('small',text,'wrap'));
+          body.append(card);
+          box.onchange=async()=>{
+            body.inert=true;
+            try{
+              await call('area',{area_id:aid,revision,enabled:box.checked});
+              this.registryPending=true;
+              m.fail('');await refresh()
+            }catch(e){box.checked=!box.checked;m.fail(e.message||'Speichern fehlgeschlagen.')}
+            finally{body.inert=false}
+          }
+        }
+        if(!body.children.length)body.append(E('p','Diesem Raum ist noch kein schaltbares Gerät eines gekoppelten Displays zugeordnet.'))
+      }catch(err){m.fail(err.message||'Raumrechte nicht verfügbar.')}
+    };
+    await refresh()
   }
   async access(device) {
     const m=this.modal('Schreibrechte · '+device.label);
@@ -971,30 +1170,64 @@ class IrisMatrix extends HTMLElement {
     };
     m.foot.append(btn('Alles sperren',()=>commit('lock')),btn('Abbrechen',m.close));
     if(this.dirty)return m.fail('Bitte erst den Entwurf speichern oder verwerfen. Du kannst sofort sperren.');
-    m.body.append(E('p','Nur diese Kopplung kann die gewählten Geräte einzeln über HTTPS steuern. Prüfe vor der Freigabe, was an jeder Steckdose hängt. „Alles sperren“ lässt den Lesezugriff bestehen.'));
+    m.body.append(E('p','Ein/Aus erlaubt die Einzelsteuerung. Raum und Szene sind getrennte Freigaben. Aktiviere den Raum zusätzlich links am Zahnrad. „Alles sperren“ erhält den Lesezugriff.'));
     try {
-      const {revision,targets}=await ws('get');
+      const {revision,targets,areas}=await ws('get');
       if(!m.dialog.open)return;
-      const names=this.lightNames(),boxes=[];
-      const selectAll=btn('Alle auswählen',()=>{for(const b of boxes)b.box.checked=true});
-      m.body.append(add(div('line'),selectAll, E('small','Es gelten nur aktuell sichtbare Funktionen. Weitere Geräte über den Stift am Display hinzufügen.')));
+      const names=this.lightNames(),boxes=[],extras=[];
+      const selectAll=btn('Alle Einzelrechte auswählen',()=>{
+        for(const b of boxes)b.box.checked=true;
+        for(const b of extras)b.sync()
+      });
+      m.body.append(add(div('line'),selectAll,E('small','Raum und Szene bleiben bei der Sammelauswahl unverändert.')));
+      const groups=new Map();
       for(const [eid,t] of Object.entries(targets)){
-        const row=add(div('card'),E('strong',(t.area||'Ohne Raum')+' · '+t.name),E('small',eid));
-        const line=div('line');
-        if(t.missing)line.append(E('small','Nicht verfügbar. Speichern entfernt bisherige Schreibrechte.'));
-        else if(!Object.keys(t.specs).length)line.append(E('small','Zuerst am Display Lichtwerte freigeben.'));
-        else for(const f of Object.keys(t.specs)){
-          const box=E('input');box.type='checkbox';box.checked=t.allow.includes(f);
-          boxes.push({eid,f,box});
-          line.append(add(E('label',undefined,'check'),box,E('span',names[f])))
+        const key=t.area_id||'';
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push([eid,t])
+      }
+      for(const [key,items] of groups){
+        const heading=add(div('access-grid'),E('b',(items[0][1].area||'Ohne Raum')+(key?(areas.includes(key)?' · aktiv':' · inaktiv'):'')));
+        for(const text of ['Ein/Aus','Raum','Szene'])heading.append(E('strong',text));
+        m.body.append(heading);
+        for(const [eid,t] of items){
+          const title=add(div(''),E('strong',t.name),E('small',eid));
+          const row=add(div('card access-grid'),title);
+          const check=(name,selected)=>{
+            const box=E('input');box.type='checkbox';box.checked=!!selected;
+            box.setAttribute('aria-label',t.name+' · '+name);
+            return box
+          };
+          if(t.missing)title.append(E('small','Fehlt. Speichern entfernt die Rechte.'));
+          else if(!Object.keys(t.specs).length)title.append(E('small','Erst am Display Lichtwerte freigeben.'));
+          if(!t.missing && t.specs.ein_aus){
+            const power=check('Ein/Aus',t.allow.includes('ein_aus')),room=check('Raum',t.room),scene=check('Szene',t.scene);
+            boxes.push({eid,f:'ein_aus',box:power});
+            const sync=()=>{
+              room.disabled=!power.checked||!key;scene.disabled=!power.checked;
+              if(room.disabled)room.checked=false;
+              if(scene.disabled)scene.checked=false
+            };
+            power.onchange=sync;sync();extras.push({eid,room,scene,sync});
+            for(const box of [power,room,scene])row.append(add(E('label',undefined,'check'),box))
+          }else for(let i=0;i<3;i++)row.append(E('strong','–'));
+          const more=div('access-perms');
+          if(!t.missing)for(const f of Object.keys(t.specs)){
+            if(f==='ein_aus')continue;
+            const box=check(names[f],t.allow.includes(f));
+            boxes.push({eid,f,box});
+            more.append(add(E('label',undefined,'check'),box,E('span',names[f])))
+          }
+          if(more.children.length)row.append(more);
+          m.body.append(row)
         }
-        row.append(line);m.body.append(row)
       }
       selectAll.disabled=!boxes.length;
       if(boxes.length)m.foot.append(btn('Schreibrechte speichern',()=>{
         const grants={};
         for(const {eid,f,box} of boxes)if(box.checked)(grants[eid]||=[]).push(f);
-        commit('save',{revision,grants})
+        const selected=k=>extras.filter(b=>b[k].checked).map(b=>b.eid);
+        commit('save',{revision,grants,rooms:selected('room'),scenes:selected('scene')})
       },'primary'))
     }catch(err){m.fail(err?.message||'Schreibrechte nicht verfügbar.')}
   }

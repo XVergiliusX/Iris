@@ -482,6 +482,9 @@ def _save(hass, revision, raw, profiles):
                     del grants[eid]
                 else:
                     grants[eid]['allow'] = keep
+                    if 'ein_aus' not in keep:
+                        grants[eid].pop('room', None)
+                        grants[eid].pop('scene', None)
         if old_options != new:
             plan.append((entry, old_options, new))
     _check(plan, 'Keine Änderungen übermittelt.')

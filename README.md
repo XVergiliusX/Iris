@@ -2,7 +2,7 @@
 
 Iris verbindet externe Displays mit Home Assistant. Die Räume folgen den HA-Bereichen. Administratoren wählen pro Display die sichtbaren Geräte, Lichtwerte und Verbrauchssummen aus.
 
-**Version 0.24.0** unterstützt zusätzlich die Einzelsteuerung kompatibler Shelly-Leuchten und Shelly-Schaltausgänge über HTTPS. Jede Kopplung startet mit Lesezugriff. Auch nach einem Update bestehen zunächst keine Schreibrechte für bisherige Lesegeräte. Ein Gerät mit Schreibrechten kann reale Verbraucher einschalten oder abschalten. Prüfe deshalb vor der Freigabe, welche Verbraucher an den angezeigten Ausgängen hängen. Die Zuordnung von Verbrauchern zu Steckdosen kann Iris nicht feststellen.
+**Version 0.25.0** unterstützt Einzelbefehle, Raumschaltung und drei Szenentasten je HTTPS-Kopplung für kompatible Shelly-Leuchten und Shelly-Schaltausgänge. Jede Kopplung startet mit Lesezugriff. Beim Update bleiben bisherige Einzelrechte erhalten. Die neuen Rechte für Räume und Szenen sind zunächst ausgeschaltet. Ein Gerät mit Schreibrechten kann reale Verbraucher einschalten oder abschalten. Prüfe deshalb vor der Freigabe, welche Verbraucher an den angezeigten Ausgängen hängen. Die Zuordnung von Verbrauchern zu Steckdosen kann Iris nicht feststellen.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Getestet mit Home Assistant Core 2026.12.3. Wähle einen Installationsweg.
 - **[Marketplace](https://www.home-assistant.io/integrations/marketplace/)** – Verbinde GitHub im Marketplace, füge `https://github.com/XVergiliusX/Iris` über einen Link als eigene Integration hinzu und installiere Iris. Folge der Aufforderung zum Neustart von Home Assistant. Lasse GitHub für die Updateprüfung verbunden.
 - **Manuell** – Lade den Quellcode eines [Releases](https://github.com/XVergiliusX/Iris/releases) herunter. Kopiere daraus nur `custom_components/irispico` in den entsprechenden Ordner im Konfigurationsverzeichnis von Home Assistant. Die Datei `custom_components/irispico/manifest.json` muss dort direkt erreichbar sein. Starte Home Assistant neu. Bei manueller Installation musst Du Updates selbst einspielen.
 
-## Update von 0.22.0 oder 0.23.0
+## Update von 0.22.0 bis 0.24.0
 
 Deine vorhandenen Displayprofile und lokalen Kopplungen bleiben erhalten. Für das Update musst Du die Integration weder entfernen noch neu einrichten. Erstelle vor dem Update eine Sicherung. Bei einer vom Marketplace verwalteten Installation findest Du neue Versionen unter **Einstellungen → Updates**. Starte nach der Installation Home Assistant neu. Der optionale HTTPS-Zugang bleibt ohne Konfiguration ausgeschaltet.
 
@@ -33,14 +33,38 @@ Die Summe umfasst die ausgewählten nativen Shelly-Messkanäle. Rückspeisezähl
 ## Schreibrechte für eine Kopplung
 
 1. Wähle im Displayprofil die gewünschten Ausgänge und bei jeder Lampe unter **Funktionsfreigaben** die sichtbaren Funktionen. Für eine gemeinsame Auswahl gibt es beim Stift **Alle Shelly-Lampen und Schaltausgänge anzeigen**. Diese Anzeige gilt für alle Geräte mit diesem Profil. Speichere den Entwurf.
-2. Öffne **Anzeigegeräte → Gekoppelte Geräte → Schreibrechte** beim gewünschten Client. Wähle einzelne Funktionen oder **Alle auswählen** und prüfe die Liste mit Raum und HA-Kennung. **Schreibrechte speichern** gilt sofort für diese Kopplung. Spätere Ergänzungen erfordern eine neue Freigabe.
+2. Öffne **Anzeigegeräte → Gekoppelte Geräte → Schreibrechte** beim gewünschten Client. Wähle einzelne Funktionen oder **Alle Einzelrechte auswählen** und prüfe die Liste mit Raum und HA-Kennung. **Schreibrechte speichern** gilt sofort für diese Kopplung. Spätere Ergänzungen erfordern eine neue Freigabe.
 3. **Alles sperren** entzieht der Kopplung die Schreibrechte und erhält die Anzeige. **Verwalten → Widerrufen** beendet auch den Lesezugriff. Bereits ausgeführte Befehle bleiben wirksam.
 
-Unterstützt werden einzelne Ein/Aus-Befehle, Helligkeit von 1 bis 100 Prozent, Weißtemperatur innerhalb der gemeldeten Grenzen und RGB. Lichtwerte lassen sich nur bei eingeschalteter Lampe ändern. Sensoren sind immer lesend. Raum- und Szenenbefehle sind nicht enthalten. Die lokale HTTP-Schnittstelle bleibt lesend.
+Unterstützt werden einzelne Ein/Aus-Befehle, Helligkeit von 1 bis 100 Prozent, Weißtemperatur innerhalb der gemeldeten Grenzen und RGB. Bei manueller Einzelsteuerung lassen sich Lichtwerte nur bei eingeschalteter Lampe ändern. Sensoren sind immer lesend. Die lokale HTTP-Schnittstelle bleibt lesend.
+
+## Raumschaltung
+
+1. Gehe zu **Iris → Anzeigegeräte → Gekoppelte Geräte → Schreibrechte**. Setze bei den gewünschten Geräten **Ein/Aus** und zusätzlich **Raum**. Speichere die Schreibrechte. **Alle Einzelrechte auswählen** setzt keinen zusätzlichen Raum- oder Szenenhaken.
+2. Öffne links bei **Smart-Home-Geräte** das Zahnrad am gewünschten HA-Bereich. Prüfe die aufgeführten Ziele und aktiviere die Raumschaltung für die gewünschte Kopplung. Die Änderung gilt sofort.
+3. Aktualisiere das Display. Ein und Aus erscheinen am Raum, sobald es mindestens ein freigegebenes, erreichbares Ziel gibt. Ohne HA-Bereich ist keine Raumschaltung möglich. Beim Wechsel in einen anderen Bereich muss dort erneut freigegeben werden. **Raumsumme** ist davon unabhängig.
+
+Beispiel für ein Wohnzimmer
+
+| Gerät | Ein/Aus | Raum | Szene |
+| --- | --- | --- | --- |
+| Leselampe | ja | ja | ja |
+| Radio | ja | ja | nein |
+| PC-Steckdose | ja | nein | nein |
+
+Der Raumschalter bedient in diesem Beispiel die Lampe und das Radio. Die Steckdose bleibt einzeln bedienbar. Eine außerhalb von Iris eingerichtete HA-Automation kann weiterhin auf Zustandsänderungen reagieren.
+
+## Drei Szenentasten
+
+1. Aktiviere in **Schreibrechte** für jedes gewünschte Ziel **Ein/Aus** und **Szene**. Für Helligkeitsstufen zusätzlich **Helligkeit** freigeben. Die Raumteilnahme ist unabhängig.
+2. Öffne **Szenen** an der Kopplung. Wähle eine Taste und **Szene anlegen** oder **Morgenroutine**. Ein Name bis fünf Zeichen erscheint ganz, längere Namen mit vier Zeichen und Punkt. Die Zuordnung erfolgt nach Tastenplatz.
+3. Lege bis zu 24 Schritte fest. Die Minuten zählen ab Start und liegen zwischen 0 und 1440. Bei gleicher Zeit zählt die Reihenfolge. Die Morgenroutine schaltet eine berechtigte Lampe auf 10 %, nach 15 Minuten auf 30 %, nach 30 Minuten auf 75 % und nach 45 Minuten auf 100 %. Ein Helligkeitsschritt kann die Lampe einschalten. **Speichern** startet keinen Ablauf. **Schnelltest** in HA führt die tatsächlichen Schritte beschleunigt aus. Verwende dafür ausschließlich geeignete Testlasten.
+4. Zum Starten die Taste einmal drücken, zum Abbrechen dieselbe Taste erneut drücken. Bereits ausgeführte Schritte bleiben wirksam. Bei getrennter Verbindung läuft der Ablauf auf HA weiter. Bei Bedarf dort im Szenendialog stoppen. Ein HA-Neustart verwirft laufende Abläufe. Nach dem Wiederverbinden wird der Status gelesen.
+5. Pro Kopplung läuft höchstens eine Szene. Eine weitere Kopplung kann dasselbe Ziel währenddessen nicht in einer zweiten Szene beanspruchen. Ein direkter Iris-Befehl für ein beteiligtes Ziel beendet den Ablauf. Vor weiteren Schritten prüft HA die Freigaben und den zuletzt beobachteten Schalt- und Lichtzustand erneut.
 
 ## Optionaler HTTPS-Zugang
 
-Die Vorschau im HA-Frontend funktioniert ohne gekoppelten Client. Die lokale HTTP-Schnittstelle bleibt auf `127.0.0.1` am HA-Port 80 oder 8123 beschränkt. Für kompatible Clients im Heimnetz kannst Du einen separaten HTTPS-Port aktivieren. Der Zugang läuft im HA-Prozess. Der Zugang unterstützt Kopplung, Lesedaten und die explizit freigegebene Einzelsteuerung.
+Die Vorschau im HA-Frontend funktioniert ohne gekoppelten Client. Die lokale HTTP-Schnittstelle bleibt auf `127.0.0.1` am HA-Port 80 oder 8123 beschränkt. Für kompatible Clients im Heimnetz kannst Du einen separaten HTTPS-Port aktivieren. Der Zugang läuft im HA-Prozess. Der Zugang unterstützt Kopplung, Lesedaten und die explizit freigegebenen Befehle.
 
 1. Lege im Home-Assistant-Konfigurationsverzeichnis den Ordner `irispico_https` außerhalb von `custom_components` an.
 2. Hinterlege dort die Zertifikatskette als `chain.pem` und den passenden privaten Schlüssel als `server.key`. Der Schlüssel muss für HA lesbar sein und darf keine Gruppen- oder Fremdrechte haben, etwa mit Dateimodus 0600. Behalte ihn auf dem Server. Der Client muss die Zertifikatskette und den Servernamen prüfen können.
@@ -58,7 +82,9 @@ Die Vorschau im HA-Frontend funktioniert ohne gekoppelten Client. Die lokale HTT
 4. Verwende eine konkrete private IPv4-Adresse, einen freien Port von 1024 bis 65535 und bis zu 32 einzelne private Client-Adressen. Begrenze den Port auch in der Firewall auf die vorgesehenen Clients im Heimnetz. Verwende keine Internetfreigabe. Starte HA Core neu.
 5. Verbinde den Client direkt mit dem HTTPS-Ziel, im Beispiel `https://iris.home.arpa:8443`. Starte eine neue Kopplung. Lokale Zugänge und HTTPS-Zugänge sind getrennt.
 
-Unter `/api/irispico/device/` bleiben über HTTPS `POST start`, `POST poll` und die Leseabrufe `GET home`, `GET state` und `GET commands` verfügbar. Für die Einzelsteuerung sendet ein kompatibler Client bei `GET commands` und `POST commands` zusätzlich zum Gerätetoken den Header `X-Iris-Control: individual-v1`. Das aktuelle Einmalticket ist an Kopplung und Konfigurationsstand gebunden und gilt höchstens zehn Sekunden. Der nächste Abruf im Steuermodus ersetzt es. Bei unbestätigtem Ergebnis den Zustand neu abrufen und niemals automatisch erneut schalten.
+Unter `/api/irispico/device/` bleiben über HTTPS `POST start`, `POST poll` und die Leseabrufe `GET home`, `GET state` und `GET commands` verfügbar. Für Einzel-, Raum- und Szenenbefehle sendet ein kompatibler Client bei `GET home`, `GET commands`, `POST commands`, `POST room`, `GET scenes` und `POST scenes` zusätzlich zum Gerätetoken den Header `X-Iris-Control: individual-v1`. Das aktuelle Einmalticket ist an Kopplung und Konfigurationsstand gebunden und gilt höchstens zehn Sekunden. Der nächste Abruf im Steuermodus ersetzt es. Bei unbestätigtem Ergebnis den Zustand neu abrufen und niemals automatisch erneut schalten.
+
+Raumbefehle benötigen die aktuelle Revision aus `GET home`, die Raum-ID, den booleschen Zielzustand und das Einmalticket. Sind Steckdosen beteiligt, ist zusätzlich `include_outlets: true` erforderlich. Die Zielauswahl trifft HA. Fehlende Bestätigungen werden als `unconfirmed` zurückgegeben. Für den Szenenstart sind Platz, aktuelle Revision aus `GET scenes` und Einmalticket erforderlich. Ein Stopp benötigt die aktuelle Lauf-ID. Clients können keine eigenen Schrittfolgen oder HA-Dienste senden.
 
 Zum Abschalten widerrufe die zugehörigen Kopplungen, entferne `reader.json` und starte HA Core neu.
 

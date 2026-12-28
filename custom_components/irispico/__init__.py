@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry
 
 from . import catalog
-from . import pairing, home, readonly, reader_https, control
+from . import pairing, home, readonly, reader_https, control, scenes
 from .const import DOMAIN
 from .matrix import async_register_commands
 
@@ -26,13 +26,14 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     pairing.async_register_commands(hass)
     readonly.register(hass)
     control.register(hass)
+    scenes.register(hass)
     home.async_register_commands(hass)
     catalog.async_register_commands(hass)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path='iris-zuordnung',
         webcomponent_name='irispico-matrix',
-        module_url=PANEL_URL + '?v=0.24.0',
+        module_url=PANEL_URL + '?v=0.25.0',
         sidebar_title='Iris',
         sidebar_icon='mdi:tag-multiple-outline',
         require_admin=True,

@@ -1,6 +1,7 @@
 """Explicit, revocable individual controls for paired HTTPS clients."""
 import asyncio
 from hashlib import sha256
+import json
 import re
 import secrets
 
@@ -8,7 +9,7 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.helpers import entity_registry
 
-from . import catalog, matrix, pairing as p, readonly
+from . import catalog, home, matrix, pairing as p, readonly
 
 MODE = 'individual-v1'
 
@@ -37,10 +38,10 @@ def _specs(row, visible):
     return {f: specs[f] for f in caps['functions'] if f in visible}
 
 
-def _scope(hass, device):
+def _scope(hass, device, snap=None):
     did = device['entry_id']
     entry = hass.config_entries.async_get_entry(did)
-    snap = matrix._snapshot(hass)
+    snap = snap or matrix._snapshot(hass)
     assigned = matrix._pages(entry.options.get('pages', []))
     rights = entry.options.get('control', {}).get(device['id'], {})
     visible = snap['iris']['lights'].get(did, {})
@@ -55,9 +56,15 @@ def _scope(hass, device):
         specs = _specs(row, visible.get(eid, {}).get('anzeigen', []))
         grant = rights.get(eid, {})
         allowed = [f for f in specs if grant.get('identity') == identity and f in grant['allow']]
-        targets[eid] = dict(identity=identity, name=row['name'], area=row['area'],
+        aid = row['area_id']
+        switch = 'ein_aus' in allowed
+        targets[eid] = dict(identity=identity, name=row['name'], area=row['area'], area_id=aid,
+                            room=bool(switch and aid and grant.get('room') == aid),
+                            scene=switch and grant.get('scene') is True,
                             specs=specs, allow=allowed, missing=row['missing'])
-    version = sha256(repr((snap['revision'], targets)).encode()).hexdigest()
+    context = [device['id'], targets, entry.options.get('areas', {}).get(device['id'], []),
+               entry.options.get('scenes', {}).get(device['id'], {})]
+    version = sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
     return entry, version, targets
 
 
@@ -65,7 +72,8 @@ def _save(hass, entry, devices, key, grants):
     control = {k: v for k, v in entry.options.get('control', {}).items() if k in devices and k != key}
     if grants:
         control[key] = grants
-    hass.config_entries.async_update_entry(entry, options={**entry.options, 'control': control})
+    areas = {k:v for k,v in entry.options.get('areas', {}).items() if k in devices and (k != key or grants)}
+    hass.config_entries.async_update_entry(entry, options={**entry.options, 'control': control, 'areas': areas})
     if entry.options.get('control') != control:
         raise p._storage_error()
 
@@ -82,23 +90,50 @@ async def _manage(state, msg):
         action = msg['action']
         if action == 'lock':
             state.tickets.pop(key, None)
+            state.scenes.cancel(key)
             _save(hass, hass.config_entries.async_get_entry(device['entry_id']), devices, key, {})
             return {}
         entry, rev, targets = _scope(hass, device)
+        areas = entry.options.get('areas', {})
+        if action == 'area':
+            aid = msg.get('area_id')
+            if rev != msg.get('revision') or type(msg.get('enabled')) is not bool:
+                raise p._Failure('conflict', 'Stand geändert. Bitte neu öffnen.', 409)
+            if not aid or not any(r['area_id'] == aid for r in targets.values()):
+                raise p._invalid()
+            selected = set(areas.get(key, []))
+            (selected.add if msg['enabled'] else selected.discard)(aid)
+            updated = {**areas, key:sorted(selected)}
+            hass.config_entries.async_update_entry(entry, options={**entry.options, 'areas':updated})
+            if entry.options.get('areas') != updated:
+                raise p._storage_error()
+            state.tickets.pop(key, None)
+            state.scenes.cancel(key)
+            return {}
         if action == 'get':
-            return {'revision': rev, 'targets': {eid: {k: v for k, v in row.items() if k != 'identity'}
+            return {'revision': rev, 'areas':areas.get(key, []), 'targets': {eid: {k: v for k, v in row.items() if k != 'identity'}
                                                  for eid, row in targets.items()}}
         if action != 'save' or rev != msg.get('revision') or type(msg.get('grants')) is not dict:
             raise p._Failure('conflict', 'Stand geändert. Bitte neu öffnen.')
         grants = {}
+        for field in ('rooms', 'scenes'):
+            extra = msg.get(field, [])
+            if type(extra) is not list or any(type(e) is not str or e not in msg['grants'] for e in extra):
+                raise p._invalid()
         for eid, allow in msg['grants'].items():
             row = targets.get(eid)
             if (not row or row['missing'] or type(allow) is not list or not allow
                     or any(type(f) is not str or f not in row['specs'] for f in allow)
                     or len(set(allow)) != len(allow)):
                 raise p._invalid()
-            grants[eid] = {'identity': row['identity'], 'allow': allow}
+            room = eid in msg.get('rooms', [])
+            scene = eid in msg.get('scenes', [])
+            if ((room or scene) and 'ein_aus' not in allow) or (room and not row['area_id']):
+                raise p._invalid()
+            grants[eid] = dict(identity=row['identity'], allow=allow, scene=scene,
+                               room=row['area_id'] if room else None)
         state.tickets.pop(key, None)
+        state.scenes.cancel(key)
         _save(hass, entry, devices, key, grants)
         return {}
 
@@ -109,6 +144,10 @@ async def _manage(state, msg):
     probatio.Required('action'): str,
     probatio.Optional('revision'): str,
     probatio.Optional('grants'): dict,
+    probatio.Optional('rooms'): list,
+    probatio.Optional('scenes'): list,
+    probatio.Optional('area_id'): str,
+    probatio.Optional('enabled'): bool,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -183,17 +222,91 @@ async def execute(state, token, body):
         if not before or before.state not in ('on', 'off') or (func != 'ein_aus' and before.state != 'on'):
             raise p._forbidden()
         service, params = _params(row['specs'][func], func, value)
-        try:
-            async with asyncio.timeout(3):
-                await hass.services.async_call(eid.split('.')[0], service, {'entity_id': eid, **params}, blocking=True)
-        except Exception:
-            raise p._Failure('unconfirmed', 'Keine Bestätigung.', 503) from None
-        after = hass.states.get(eid)
-        confirmed = False
-        if after and after.state in ('on', 'off'):
-            if func == 'ein_aus':
-                confirmed = (after.state == 'on') == value
-            elif after.state == 'on':
-                current = catalog._light(after, [func], after.last_updated, after.last_updated)
-                confirmed = current[func]['wert'] == value
+        state.scenes.interrupt({eid})
+        confirmed = await apply(hass, eid, func, value, service, params)
         return dict(ok=True, confirmed=confirmed, entity_id=eid, function=func)
+
+
+def _confirmed(hass, eid, func, value):
+    after = hass.states.get(eid)
+    if not after or after.state not in ('on', 'off'):
+        return False
+    if func == 'ein_aus':
+        return (after.state == 'on') == value
+    current = catalog._light(after, [func], after.last_updated, after.last_updated)
+    return after.state == 'on' and current[func]['wert'] == value
+
+
+async def apply(hass, eid, func, value, service, params):
+    try:
+        async with asyncio.timeout(3):
+            await hass.services.async_call(eid.split('.')[0], service, {'entity_id': eid, **params}, blocking=True)
+            # Some integrations report the resulting state shortly after service completion.
+            for _ in range(10):
+                if _confirmed(hass, eid, func, value):
+                    return True
+                await asyncio.sleep(.1)
+            return _confirmed(hass, eid, func, value)
+    except Exception:
+        raise p._Failure('unconfirmed', 'Keine Bestätigung.', 503) from None
+
+
+def room_view(hass, device, snap, view):
+    entry, rev, targets = _scope(hass, device, snap)
+    enabled = entry.options.get('areas', {}).get(device['id'], [])
+    membership = {}
+    for room in view['rooms']:
+        counts = room['room_switch']
+        ids = []
+        for item in room['devices']:
+            eid = item['entity_id']
+            row = targets.get(eid)
+            if not eid.startswith(('light.', 'switch.')):
+                continue
+            current = hass.states.get(eid)
+            on = bool(current and current.state == 'on')
+            member = bool(row and row['room'] and row['area_id'] in enabled
+                          and room['id'] == 'area-' + home._digest(row['area_id'])[:16]
+                          and not row['missing'] and current and current.state in ('on', 'off'))
+            item['in_room'] = member
+            if member:
+                counts['on' if on else 'off'] += 1
+                ids.append(eid)
+        counts['allowed'] = bool(ids)
+        if ids:
+            membership[room['id']] = ids
+    view['revision'] = home._digest([view['revision'], rev, membership])
+    return membership, rev
+
+
+async def room(state, token, body):
+    async with state._operation():
+        device = await state.authenticate(token, https=True)
+        state.writes.take(p.monotonic())
+        ticket = state.tickets.pop(device['id'], None)
+        value, rid = body['value'], body['room_id']
+        if type(value) is not bool or type(rid) is not str or type(body.get('include_outlets', False)) is not bool:
+            raise p._invalid()
+        if not ticket or ticket[0] != body['ticket'] or p.monotonic() >= ticket[2]:
+            raise p._Failure('expired', 'Bitte aktualisieren.', 409)
+        hass = state.hass
+        snap = matrix._snapshot(hass)
+        view = hass.data[home._KEY].project(snap, device)
+        groups, rev = room_view(hass, device, snap, view)
+        if rev != ticket[1] or view['revision'] != body['revision']:
+            raise p._Failure('conflict', 'Raum geändert.', 409)
+        ids = groups.get(rid)
+        if not ids:
+            raise p._forbidden()
+        if any(e.startswith('switch.') for e in ids) != body.get('include_outlets', False):
+            raise p._Failure('conflict', 'Steckdosenauswahl geändert.', 409)
+        state.scenes.interrupt(set(ids))
+        service = 'turn_on' if value else 'turn_off'
+        results = await asyncio.gather(*(apply(hass, eid, 'ein_aus', value, service, {}) for eid in ids),
+                                       return_exceptions=True)
+        confirmed = [e for e, ok in zip(ids, results) if ok is True]
+        missing = [e for e, ok in zip(ids, results) if ok is not True]
+        reply = dict(room_id=rid, value=value, ok=not missing, confirmed=confirmed, unconfirmed=missing)
+        if missing:
+            reply['error'] = 'incomplete'
+        return reply

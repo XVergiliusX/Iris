@@ -70,7 +70,7 @@ def _check_request(request, host, clients):
     if request.method == 'GET':
         if request.can_read_body or request.content_length not in (None, 0):
             raise p._invalid()
-    elif 'X-Iris-Device-Token' in headers and request.raw_path != p._BASE + '/commands':
+    elif 'X-Iris-Device-Token' in headers and request.raw_path not in {p._BASE + '/' + a for a in ('commands','room','scenes')}:
         raise p._invalid()
 
 
@@ -94,8 +94,20 @@ def application(hass, host, clients):
                 body = await p._body(request, {'device_code'})
                 return await state.poll(body['device_code'], https=True)
             token = p._single(request.headers, 'X-Iris-Device-Token')
+            mode = p._single(request.headers, 'X-Iris-Control')
+            if action in ('room', 'scenes') and mode != control.MODE:
+                raise p._forbidden()
+            if action == 'room':
+                fields = {'ticket','revision','room_id','value'}
+                return await control.room(state, token, await p._body(
+                    request, (fields, fields | {'include_outlets'}), command=True))
+            if action == 'scenes':
+                body = {'action':'get'}
+                if request.method == 'POST':
+                    body = await p._body(request, ({'action','ticket','revision','slot'},
+                                                  {'action','run_id'}), command=True)
+                return await state.scenes.dispatch(body, token=token)
             if action == 'commands':
-                mode = p._single(request.headers, 'X-Iris-Control')
                 if request.method == 'POST':
                     if mode != control.MODE:
                         raise p._forbidden()
@@ -103,6 +115,14 @@ def application(hass, host, clients):
                     return await control.execute(state, token, body)
                 if mode == control.MODE:
                     return await control.describe(state, token)
+            if action == 'home' and mode == control.MODE:
+                async with state._operation():
+                    state.reads.take(p.monotonic())
+                    device = await state.authenticate(token, https=True)
+                    snap = control.matrix._snapshot(hass)
+                    view = hass.data[home._KEY].project(snap, device)
+                    control.room_view(hass, device, snap, view)
+                    return view
             if action == 'home':
                 return await hass.data[home._KEY].read(token, https=True)
             if action in ('state', 'commands'):
@@ -126,6 +146,8 @@ def application(hass, host, clients):
     for action, method in _ROUTES.items():
         app.router.add_route(method, p._BASE + '/' + action, endpoint(action))
     app.router.add_route('POST', p._BASE + '/commands', endpoint('commands'))
+    for verb, name in [('POST','room'), ('GET','scenes'), ('POST','scenes')]:
+        app.router.add_route(verb, p._BASE + '/' + name, endpoint(name))
     return app
 
 
