@@ -15,10 +15,11 @@ from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_NAME
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 
+from . import totals
 from .const import CONF_DISPLAY_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-DOMAINS = ('light', 'sensor')
+DOMAINS = ('light', 'sensor', 'switch')
 DEFAULT_PAGE = 'Übersicht'
 MAX_PAGES, MAX_ITEMS = 64, 1024
 MAX_TAGS, MAX_RULES, MAX_MEMBERS = 512, 32768, 32768
@@ -52,6 +53,11 @@ def _name(value):
 def _allowed(eid):
     return (isinstance(eid, str) and valid_entity_id(eid)
             and eid.partition('.')[0] in DOMAINS)
+
+
+def output(ent):
+    return bool(ent and ent.platform == 'shelly' and not ent.entity_category
+                and ent.device_id and re.fullmatch(r'.+-switch:[0-9]+', ent.unique_id or ''))
 
 
 def _selectable(state):
@@ -355,12 +361,15 @@ def _read(hass):
     dr = device_registry.async_get(hass)
     ar = area_registry.async_get(hass)
     states = {s.entity_id: s for s in hass.states.async_all(DOMAINS)}
+    known_assigned = known.copy()
     known.update(eid for eid in states if _allowed(eid) and not eid.startswith('sensor.backup_'))
     rows = []
     devices = {'d:' + did for did in dids}
     for eid in sorted(known):
         state = states.get(eid)
         ent = er.async_get(eid)
+        if eid.startswith('switch.') and eid not in known_assigned and not output(ent):
+            continue
         dev = dr.async_get(ent.device_id) if ent and ent.device_id else None
         aid = entity_registry.async_get_effective_area_id(hass, ent) if ent else None
         area = ar.async_get_area(aid) if aid else None
@@ -380,14 +389,18 @@ def _read(hass):
                'area': area.name if area else '', 'missing': not _selectable(state)}
         if eid.startswith('light.'):
             row['light'] = _capabilities(state)
+        if ent and ent.platform == 'shelly' and eid.startswith(('light.', 'switch.')):
+            row['output'] = True
+        totals.annotate(row, ent)
         rows.append(row)
-    origins = _model(raw, known, dids, devices, raw['groups'])
+    origins = _model(raw, {r["id"] for r in rows}, dids, devices, raw['groups'])
     for did, items in actual.items():
         for eid in items:
             if (did, eid) not in origins:
                 raw['rules'].append(['e:' + eid, 'd:' + did])
-    origins = _model(raw, known, dids, devices, raw['groups'])
+    origins = _model(raw, {r["id"] for r in rows}, dids, devices, raw['groups'])
     _read_lights(raw, displays, actual, origins, rows, legacy)
+    raw['meters'] = {e.entry_id: deepcopy(e.options.get('meters', {})) for e in entries}
     data = {'revision': _revision(entries, rows), 'displays': displays,
             'entities': rows, 'iris': raw}
     return entries, data, actual, origins, devices
@@ -413,6 +426,15 @@ def _save(hass, revision, raw, profiles):
            'Die Displayliste stimmt nicht mehr überein.', 'conflict')
     entities = {r['id'] for r in data['entities']}
     missing = {r['id'] for r in data['entities'] if r['missing']}
+    _check(isinstance(raw, dict))
+    raw = dict(raw)
+    meters = raw.pop('meters', data['iris']['meters'])
+    _check(isinstance(meters, dict) and set(meters) == dids, 'Ungültige Displayliste für Summen.')
+    try:
+        for did in dids:
+            meters[did] = totals.validate(meters[did], data['entities'], data['iris']['meters'][did])
+    except ValueError:
+        raise MatrixError('invalid_meter', 'Messquellen haben sich geändert. Bitte neu laden.') from None
     origins = _model(raw, entities, dids, devices, data['iris']['groups'])
     _check(all(key.startswith('d:') for key in raw['groups']),
            'Smart-Home-Geräte folgen den HA-Bereichen.')
@@ -447,7 +469,19 @@ def _save(hass, revision, raw, profiles):
             _check(set(before) == set(after), f'{eid} fehlt. Position bleibt geschützt.',
                    'missing_entity')
         old_options = deepcopy(dict(entry.options))
-        new = {**old_options, 'iris': deepcopy(raw), 'pages': deepcopy(pages)}
+        new = {**deepcopy(old_options), 'iris': deepcopy(raw), 'pages': deepcopy(pages)}
+        if meters[did] or 'meters' in old_options:
+            new['meters'] = deepcopy(meters[did])
+        # Dropping an assignment or display feature also removes its write grant.
+        for grants in new.get('control', {}).values():
+            for eid in list(grants):
+                visible = (['ein_aus'] if eid.startswith('switch.') else
+                           clean_lights.get(did, {}).get(eid, {}).get('anzeigen', []))
+                keep = [f for f in grants[eid]['allow'] if f in visible]
+                if eid not in proposed or not keep:
+                    del grants[eid]
+                else:
+                    grants[eid]['allow'] = keep
         if old_options != new:
             plan.append((entry, old_options, new))
     _check(plan, 'Keine Änderungen übermittelt.')

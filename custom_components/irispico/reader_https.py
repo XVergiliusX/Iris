@@ -1,4 +1,4 @@
-"""Optional, dedicated HTTPS listener for Iris read-only clients."""
+"""Optional, dedicated HTTPS listener for paired Iris clients."""
 
 import asyncio
 from ipaddress import IPv4Address, IPv4Network
@@ -11,7 +11,7 @@ import ssl
 from aiohttp import web
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
-from . import home, pairing as p, readonly
+from . import control, home, pairing as p, readonly
 
 _KEY = 'irispico.reader_https'
 _LOGGER = logging.getLogger(__name__)
@@ -70,7 +70,7 @@ def _check_request(request, host, clients):
     if request.method == 'GET':
         if request.can_read_body or request.content_length not in (None, 0):
             raise p._invalid()
-    elif 'X-Iris-Device-Token' in headers:
+    elif 'X-Iris-Device-Token' in headers and request.raw_path != p._BASE + '/commands':
         raise p._invalid()
 
 
@@ -94,6 +94,15 @@ def application(hass, host, clients):
                 body = await p._body(request, {'device_code'})
                 return await state.poll(body['device_code'], https=True)
             token = p._single(request.headers, 'X-Iris-Device-Token')
+            if action == 'commands':
+                mode = p._single(request.headers, 'X-Iris-Control')
+                if request.method == 'POST':
+                    if mode != control.MODE:
+                        raise p._forbidden()
+                    body = await p._body(request, {'ticket', 'entity_id', 'function', 'value'}, command=True)
+                    return await control.execute(state, token, body)
+                if mode == control.MODE:
+                    return await control.describe(state, token)
             if action == 'home':
                 return await hass.data[home._KEY].read(token, https=True)
             if action in ('state', 'commands'):
@@ -113,9 +122,10 @@ def application(hass, host, clients):
                 return p._reply({'error': 'server_error'}, 503)
         return handler
 
-    app = web.Application(client_max_size=p._MAX_BODY)
+    app = web.Application(client_max_size=513)
     for action, method in _ROUTES.items():
         app.router.add_route(method, p._BASE + '/' + action, endpoint(action))
+    app.router.add_route('POST', p._BASE + '/commands', endpoint('commands'))
     return app
 
 

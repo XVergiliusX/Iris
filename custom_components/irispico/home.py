@@ -8,7 +8,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import callback
 import probatio
 
-from . import matrix, pairing as p, rooms
+from . import matrix, pairing as p, rooms, totals
 
 _KEY = 'irispico.rooms'
 _ZONE = ZoneInfo('Europe/Berlin')
@@ -42,12 +42,16 @@ def _layout(snapshot, did):
 class Homes:
     def __init__(self, hass):
         self.hass = hass
+        self.totals = totals.Totals(hass)
 
     def project(self, snap, device):
         did = device['entry_id']
         now = datetime.now(_ZONE)
         layout = _layout(snap, did)
         view = rooms.build(snap, device, layout, now.date().isoformat())
+        opts = snap['iris'].get('meters', {}).get(did, {})
+        self.totals.project(view, snap['entities'], opts, now, lambda a: 'area-' + _digest(a)[:16])
+        view['revision'] = _digest([view['revision'], opts, [(r['id'], r['name']) for r in view['rooms']]])
         return view
 
     async def read(self, token, *, https=False):

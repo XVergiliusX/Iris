@@ -210,8 +210,9 @@ main{gap:6px;padding:6px}
 @media(max-width:355px){.head .tagBtn,.head .pairBtn{font-size:12px;padding:5px}}
 .order-room{padding:8px;gap:2px}
 .order-heading,.order-item{display:flex;align-items:center;gap:6px;position:relative}
-.order-heading{background:var(--soft);border-radius:8px;color:var(--ink)}
+.order-heading{flex-wrap:wrap;background:var(--soft);border-radius:8px;color:var(--ink)}
 .body .order-heading h3:not(:first-child){margin:0;border:0;padding:0;overflow-wrap:anywhere}
+.sum-options{display:flex;flex-wrap:wrap;gap:4px 12px}.sum-sources{padding:4px 8px;border-bottom:1px solid var(--line)}.sum-sources summary{font-size:13px;color:var(--a)}
 .order-heading small{margin-left:auto;padding-right:10px}
 .order-item .check{flex:1;flex-wrap:wrap;column-gap:9px;row-gap:0}
 .order-item .check small{font-size:11px;width:100%;margin-left:27px}
@@ -366,6 +367,11 @@ function material(layout, map) {
   }
   return pages.filter(p => p.items.length)
 }
+// A standalone REST reading has no HA device identity. Never merge by name or IP.
+const REST_GROUP = 'iris:standalone-rest';
+const isRestReading = item =>
+  !item.areaId && item.key.startsWith('e:sensor.') && item.family === 'rest';
+
 class IrisMatrix extends HTMLElement {
   constructor() {
     super();
@@ -374,7 +380,7 @@ class IrisMatrix extends HTMLElement {
     this.dirty = false;
     this.paired = [];
     this.opened = new Set();
-    this.folded = new Set();
+    this.folded = new Set([JSON.stringify([0, 'area', REST_GROUP])]);
     this.displayMode = 'family';
     this.tab = '';
     this.side = 0;
@@ -400,7 +406,7 @@ class IrisMatrix extends HTMLElement {
     menu.classList.add('nav');
     this.pair = btn('Koppeln', () => this.pairDialog(), 'pairBtn', 'link-variant');
     this.pair.setAttribute('aria-label', 'Gerät koppeln');
-    head.append(menu, E('h1', 'Iris · Lesen'), this.tagButton, this.pair);
+    head.append(menu, E('h1', 'Iris'), this.tagButton, this.pair);
     this.search = input('', 'Gerät, Raum, ID oder Tag suchen');
     this.search.type = 'search';
     this.search.setAttribute('aria-label', 'Geräte suchen');
@@ -577,7 +583,7 @@ class IrisMatrix extends HTMLElement {
     const [a, r] = this.count(this.base, this.effective);
     this.status.textContent = this.dirty ?
         !a && !r ?
-        (!eq(this.model.lights, this.data.iris.lights) ? 'Entwurf · Lichtfreigaben geändert' :
+        (!eq(this.model.meters,this.data.iris.meters) ? 'Entwurf · Verbrauchsanzeige geändert' : !eq(this.model.lights, this.data.iris.lights) ? 'Entwurf · Lichtfreigaben geändert' :
                                                          this.reordered().length ? 'Entwurf · Reihenfolge geändert' : 'Entwurf · Belegung unverändert') :
         `Entwurf · ${a} hinzugefügt · ${r} entfernt` :
         'Keine offenen Änderungen';
@@ -691,6 +697,14 @@ class IrisMatrix extends HTMLElement {
   review() {
     const m = this.modal('Änderungen prüfen');
     this.lightReview(m.body);
+    for(const d of this.data.displays) {
+      const meter=this.model.meters[d.id];
+      if(eq(meter,this.data.iris.meters[d.id])) continue;
+      const active=Object.keys(meter.sources||{}).length;
+      const desc=[meter.home && 'Gesamt',meter.rooms && 'Räume',meter.power && 'W',meter.today && 'kWh heute'].filter(Boolean).join(' · ');
+      m.body.append(add(div('card'),E('strong',this.target(d)+' · Verbrauch'),
+        E('p',active && (meter.home || meter.rooms) && (meter.power || meter.today)?desc+' · '+active+(active===1?' Messkanal':' Messkanäle'):'Keine Summen')))
+    }
     const old = resolve(this.data.iris);
     for (const [d, items] of this.base)
       for (const e of items.keys()) items.set(e, old.get(d)?.get(e) || []);
@@ -747,11 +761,12 @@ class IrisMatrix extends HTMLElement {
     for (let side = 0; side < 2; side++) {
       const list = this.lists[side], scroll = list.scrollTop, groups = new Map(),
             mode = side ? this.displayMode : 'area', all = side ? right : left;
-      let count = 0;
+      let count = 0, readings = 0;
       for (const item of all) {
         const refs = side ? [item.key] : item.items.map(e => 'e:' + e.id);
         const group = side ? this.model.groups[item.key] || '' : '';
-        const name = mode === 'area' ? item.area || 'Ohne Raum' : mode === 'family' ? (item.family === 'template' ? 'Vorlagen' : item.family) :
+        const rest = !side && isRestReading(item);
+        const name = rest ? 'REST-Sensoren' : mode === 'area' ? item.area || 'Ohne Raum' : mode === 'family' ? (item.family === 'template' ? 'Vorlagen' : item.family) :
                                          group || 'Ohne Gruppe';
         const values = [item.name, item.key, item.family, name, group, ...tagsFor(refs)];
         if (side)
@@ -767,16 +782,18 @@ class IrisMatrix extends HTMLElement {
                     .map(d => d.name))
         }
         if (!match(values)) continue;
-        count++;
-        const bucket = side ? name : item.areaId;
+        if (rest) readings++;
+        else count++;
+        const bucket = side ? name : rest ? REST_GROUP : item.areaId;
         if (!groups.has(bucket)) groups.set(bucket, []);
         groups.get(bucket).push(item)
       }
       list.replaceChildren();
       this.headers[side].textContent = side ? String(count) :
         count+(count===1?' Gerät':' Geräte')+' · HA';
-      const caption = key=>side ? key : groups.get(key)[0].area;
+      const caption = key=>side ? key : key === REST_GROUP ? 'REST-Sensoren' : groups.get(key)[0].area;
       let names = [...groups.keys()].sort((a,b)=>compare(caption(a),caption(b)));
+      if (!side && readings) names = [...names.filter(n=>n!==REST_GROUP), REST_GROUP];
       if (side && mode === 'family' && names.includes('Pico'))
         names = ['Pico', ...names.filter(n => n !== 'Pico')];
       if (side) {
@@ -804,7 +821,8 @@ class IrisMatrix extends HTMLElement {
         names = names.filter(n => n === this.tab)
       }
       for (const name of names) {
-        const key = JSON.stringify([side, mode, name]), fold = this.folded.has(key);
+        const searchRest = !side && name === REST_GROUP && q;
+        const key = JSON.stringify([side, searchRest ? 'search' : mode, name]), fold = this.folded.has(key);
         const group = groups.get(name);
         const b = btn(`${caption(name)} · ${group.length}`, () => {
           if (fold)
@@ -821,7 +839,7 @@ class IrisMatrix extends HTMLElement {
         if (!fold)
           for (const item of group) this.row(list, item, side)
       }
-      if (!count)
+      if (!count && !readings)
         list.append(
             E('div',
               q ? 'Keine Treffer.' :
@@ -898,7 +916,7 @@ class IrisMatrix extends HTMLElement {
               E('small',
                 e.id + ' · ' +
                     this.effective.get(item.id).get(e.id).map(r => this.origin(r)).join(', ')),
-              btn(e.id.startsWith('light.') ? 'Funktionsfreigaben' : 'Nur Anzeige',
+              btn(e.id.startsWith('light.') ? 'Funktionsfreigaben' : e.id.startsWith('switch.') ? 'Ein/Aus' : 'Nur Anzeige',
                   () => this.functions(item, e), '',
                   e.id.startsWith('light.') ? 'tune-variant' : 'eye-outline'));
           inside.append(n)
@@ -930,10 +948,55 @@ class IrisMatrix extends HTMLElement {
     for (const device of rows) {
       const d=this.displays.get(device.entry_id);
       const info=add(div('grow'),E('strong',device.label),E('small',this.target(d)));
-      list.append(add(div('paired-row'),info,btn('Verwalten',()=>this.pairDialog())))
+      list.append(add(div('paired-row'),info,btn('Schreibrechte',()=>this.access(device)),btn('Verwalten',()=>this.pairDialog())))
     }
     if(!rows.length) list.append(E('small',this.pairError?'Kopplungen nicht erreichbar.':this.search.value?'Keine passenden Kopplungen.':'Noch keine Geräte gekoppelt.','paired-row'));
     list.append(E('div','Displays','paired-head'))
+  }
+  async access(device) {
+    const m=this.modal('Schreibrechte · '+device.label);
+    const ws=(action,extra={})=>this.ha.callWS({type:'irispico/access',device_id:device.id,action,...extra});
+    let busy=false;
+    const commit=async(action,extra)=>{
+      if(busy)return;
+      busy=true;
+      try{
+        await ws(action,extra);
+        m.close();
+        if(!this.dirty)await this.request();
+        this.status.textContent=action==='lock'?'Schreibzugriff gesperrt.':'Schreibrechte gespeichert.'
+      }catch(err){
+        m.fail(err?.message||'Speichern fehlgeschlagen.')
+      }finally{busy=false}
+    };
+    m.foot.append(btn('Alles sperren',()=>commit('lock')),btn('Abbrechen',m.close));
+    if(this.dirty)return m.fail('Bitte erst den Entwurf speichern oder verwerfen. Du kannst sofort sperren.');
+    m.body.append(E('p','Nur diese Kopplung kann die gewählten Geräte einzeln über HTTPS steuern. Prüfe vor der Freigabe, was an jeder Steckdose hängt. „Alles sperren“ lässt den Lesezugriff bestehen.'));
+    try {
+      const {revision,targets}=await ws('get');
+      if(!m.dialog.open)return;
+      const names=this.lightNames(),boxes=[];
+      const selectAll=btn('Alle auswählen',()=>{for(const b of boxes)b.box.checked=true});
+      m.body.append(add(div('line'),selectAll, E('small','Es gelten nur aktuell sichtbare Funktionen. Weitere Geräte über den Stift am Display hinzufügen.')));
+      for(const [eid,t] of Object.entries(targets)){
+        const row=add(div('card'),E('strong',(t.area||'Ohne Raum')+' · '+t.name),E('small',eid));
+        const line=div('line');
+        if(t.missing)line.append(E('small','Nicht verfügbar. Speichern entfernt bisherige Schreibrechte.'));
+        else if(!Object.keys(t.specs).length)line.append(E('small','Zuerst am Display Lichtwerte freigeben.'));
+        else for(const f of Object.keys(t.specs)){
+          const box=E('input');box.type='checkbox';box.checked=t.allow.includes(f);
+          boxes.push({eid,f,box});
+          line.append(add(E('label',undefined,'check'),box,E('span',names[f])))
+        }
+        row.append(line);m.body.append(row)
+      }
+      selectAll.disabled=!boxes.length;
+      if(boxes.length)m.foot.append(btn('Schreibrechte speichern',()=>{
+        const grants={};
+        for(const {eid,f,box} of boxes)if(box.checked)(grants[eid]||=[]).push(f);
+        commit('save',{revision,grants})
+      },'primary'))
+    }catch(err){m.fail(err?.message||'Schreibrechte nicht verfügbar.')}
   }
   pairDialog() {
     const m = this.modal('Gerät koppeln');
@@ -1041,7 +1104,7 @@ class IrisMatrix extends HTMLElement {
         field('Gerätecode', code),
         add(div('line'), field('Display', target), field('Gerätename', label)),
         E('small',
-          'Gekoppelte Geräte können nur die freigegebenen Werte lesen.'),
+          'Neue Kopplungen dürfen zunächst nur lesen. Für die Steuerung nutze „Schreibrechte“ direkt an der Kopplung.'),
         add(div('foot'), deny, approve), notice,
         add(div('line'), E('h3', 'Gekoppelte Geräte', 'grow'),
             ib('refresh', 'Geräteliste aktualisieren', refresh)),
@@ -1078,8 +1141,13 @@ class IrisMatrix extends HTMLElement {
           const {preview:v}=await this.ha.callWS({type:'irispico/home',entry_id:display.id});
           if (!m.dialog.open) return;
           const nodes=[];
+          const values=x=>[ ['power_w','W'],['today_kwh','kWh heute'] ].map(([k,u])=>{
+            const f=x[k];
+            return (Number.isFinite(f?.value)?f.value.toLocaleString('de-DE',{maximumFractionDigits:3}):'–')+' '+u+(f?.status==='veraltet'?' (alt)':'')
+          }).join(' · ');
+          nodes.push(add(div('card'),E('strong','Gesamt · '+values(v.home))));
           for(const room of v.rooms) {
-            nodes.push(add(div('card'),E('h3',room.name),E('span',room.devices.map(e=>e.name).join(' · '),'wrap')))
+            nodes.push(add(div('card'),E('h3',room.name+' · '+values(room)),E('span',room.devices.map(e=>e.name).join(' · '),'wrap')))
           }
           content.replaceChildren(...nodes);
           status.textContent=v.rooms.length?'':'Noch keine Geräte für dieses Display.';
@@ -1161,7 +1229,7 @@ class IrisMatrix extends HTMLElement {
       m.foot.append(btn('Schließen', m.close))
     };
     if (!e.id.startsWith('light.')) {
-      stop('Nur Anzeige. Messwerte und Steckdosen bleiben rein lesend.');
+      stop(e.id.startsWith('switch.')?'Ein/Aus erlaubst Du unter Gekoppelte Geräte → Schreibrechte.':'Messwerte sind nur lesbar.');
       return
     }
     if (!this.effective.get(d.id)?.has(e.id)) {
@@ -1685,6 +1753,40 @@ class IrisMatrix extends HTMLElement {
     const note=E('small','','grow');
     note.setAttribute('role','status');
     const list=div('order-list');
+    const config=this.model.meters[d.id];
+    const meter=Object.keys(config).length?clone(config):{home:true,rooms:true,power:true,today:true,sources:{}};
+    const updateMeter=()=>{this.model.meters[d.id]=clone(meter);this.change()};
+    const toggle=(label,checked,change)=>{
+      const box=E('input');box.type='checkbox';box.checked=checked;
+      box.onchange=()=>{change(box.checked);updateMeter()};
+      return add(E('label',undefined,'check'),box,E('span',label))
+    };
+    const options=div('sum-options');
+    for(const [k,name] of Object.entries({home:'Gesamtverbrauch',rooms:'Raumverbrauch',power:'Leistung (W)',today:'Heute (kWh)'}))
+      options.append(toggle(name,meter[k],on=>meter[k]=on));
+    const reset=btn('Messauswahl löschen',()=>{meter.sources={};updateMeter();render()});
+    const settings=add(E('details'),E('summary','Verbrauchsanzeige'),options,
+      E('small','Wähle unten je Raum die Messkanäle. Auch ausgeblendete Geräte können zur Summe beitragen. Bei hintereinander angeschlossenen Zählern nur einen auswählen. Fehlende Werte erscheinen als Strich.'),reset);
+    settings.open=true;
+    const allMeters=btn('Alle Messkanäle auswählen',()=>{
+      meter.sources={};
+      for(const e of this.data.entities)if(e.channel && e.area_id)meter.sources[e.channel]=e.area_id;
+      updateMeter();render()
+    });
+    settings.append(allMeters);
+    const showAll=btn('Alle Shelly-Lampen und Schaltausgänge anzeigen',()=>{
+      for(const e of this.data.entities){
+        if(!e.output || e.missing)continue;
+        if(!this.effective.get(d.id)?.has(e.id))this.model.rules.push(['e:'+e.id,'d:'+d.id]);
+        if(e.light?.functions.length){
+          const lights=(this.model.lights[d.id]||={});
+          lights[e.id]={anzeigen:[...e.light.functions],pruefen:lights[e.id]?.pruefen||[]}
+        }
+      }
+      this.change();render();
+      note.textContent='Anzeige im Entwurf. Nach dem Speichern Schreibrechte an der Kopplung wählen.'
+    });
+    m.body.append(settings,add(div('line'),showAll,E('small','Alle unterstützten Funktionen werden im Profil sichtbar. Schreibrechte bleiben separat.')));
     m.body.append(E('p','Ziehe Räume oder sichtbare Geräte am Griff in die gewünschte Reihenfolge. Die Raumzuordnung bleibt in Home Assistant. Alternativ nutze ↑ und ↓ am Griff.'),
       list);
     m.foot.append(note,btn('Fertig',m.close,'primary'));
@@ -1694,6 +1796,9 @@ class IrisMatrix extends HTMLElement {
       cancel?.();
       const scroll=m.body.scrollTop;
       list.replaceChildren();
+      const stale=Object.entries(meter.sources).filter(([key,area])=>!this.data.entities.some(e=>e.channel===key && e.area_id===area));
+      if(stale.length)list.append(add(div('card'),E('span','Messquellen fehlen oder wurden verschoben. Die betroffenen Summen bleiben leer.'),
+        btn('Fehlende Quellen entfernen',()=>{for(const [key] of stale)delete meter.sources[key];updateMeter();render()})));
       const areas=this.displayAreas(d,true);
       const movable=areas.filter(a=>a.id && a.selected.length);
       const blocked=areas.some(a=>a.selected.some(e=>e.missing));
@@ -1791,6 +1896,27 @@ class IrisMatrix extends HTMLElement {
         const card=div('card order-room'), heading=div('order-heading');
         heading.append(handle(card,area,movable,cards,true),E('h3',area.name),E('small',area.selected.length+' sichtbar'));
         card.append(heading);
+        const channels=new Map();
+        for(const e of area.items) if(e.channel && (!channels.has(e.channel)||e.quantity==='power')) channels.set(e.channel,e);
+        if(area.id && channels.size){
+          const selected=()=>[...channels.keys()].filter(k=>meter.sources[k]===area.id);
+          const choices=add(E('details',undefined,'sum-sources'),E('summary','Messquellen'));
+          const all=toggle('Raumsumme',selected().length>0,on=>{
+            for(const k of channels.keys()) if(on)meter.sources[k]=area.id;else delete meter.sources[k];
+            render()
+          });
+          all.firstChild.setAttribute('aria-label',area.name+' · Raumsumme');
+          heading.append(all);
+          const sync=()=>{
+            const n=selected().length;
+            choices.firstChild.textContent='Messquellen · '+n+' von '+channels.size;
+            all.firstChild.checked=n>0;all.firstChild.indeterminate=n>0&&n<channels.size
+          };
+          for(const [key,e] of channels)choices.append(toggle(e.name,meter.sources[key]===area.id,on=>{
+            if(on)meter.sources[key]=area.id;else delete meter.sources[key];sync()
+          }));
+          sync();card.append(choices)
+        }
         const rows=[];
         for(const e of area.items) {
           const row=div('order-item');

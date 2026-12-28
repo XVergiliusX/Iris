@@ -17,7 +17,7 @@ PROJECTION_VERSION = '0.1'
 MAX_ROWS = 1024
 MAX_BYTES = 65536
 MAX_TEXT = 512
-_ID = re.compile(r'(?:sensor|light)\.[a-z0-9_]{1,121}')
+_ID = re.compile(r'(?:sensor|light|switch)\.[a-z0-9_]{1,121}')
 _NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
 _UNITS = {'ein_aus': None, 'helligkeit': '%', 'weisslicht': 'K', 'rgb': None}
 
@@ -149,6 +149,8 @@ def _project(hass, item, row, grants, now):
         _check(isinstance(visible, list) and all(k in matrix.FUNCTIONS for k in visible)
                and len(set(visible)) == len(visible), 'Ungültige Lichtanzeige.')
         values = _light(state, visible, reported, now)
+    elif eid.startswith('switch.'):
+        values = _light(state, ['ein_aus'], reported, now)
     else:
         values = _sensor(state, reported, now)
     parts = [_format(key, value) for key, value in values.items()]

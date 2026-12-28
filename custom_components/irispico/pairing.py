@@ -162,6 +162,8 @@ class _Pairing:
         self.http_active = 0
         self.starts = _Window(6, 60)
         self.polls = _Window(480, 60)
+        self.tickets = {}
+        self.writes = _Window(30, 60)
         self.reads = _Window(240, 60)
         self.requests = _Window(900, 60)
         self.misses = _Window(5, _TTL)
@@ -440,6 +442,7 @@ class _Pairing:
             candidate = dict(devices)
             del candidate[device_id]
             await self._commit(candidate)
+            self.tickets.pop(device_id, None)
             self.blocked.discard(device_id)
             return {}
 
