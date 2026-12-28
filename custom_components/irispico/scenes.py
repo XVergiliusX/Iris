@@ -99,7 +99,7 @@ class Scenes:
         return entry, rev, options, targets, slots, valid
 
     def inspect(self,device,admin=False):
-        _,revision,options,_,slots,valid=self.check(device)
+        entry,revision,options,targets,slots,valid=self.check(device)
         did=device['id']
         run=self.runs.get(did)
         if run and run.status=='running' and revision!=run.revision:
@@ -109,7 +109,30 @@ class Scenes:
                              for s in valid],
                       run=run.summary() if run else None)
         if admin:
-            response.update(options=options,scenes=deepcopy(slots))
+            problems = {}
+            for scene in slots:
+                if scene in valid:
+                    continue
+                reasons = []
+                for step in scene['steps']:
+                    eid = step['entity_id']
+                    target = targets.get(eid)
+                    if not target:
+                        reason = 'Gerät fehlt oder ist im Display ausgeblendet'
+                    elif target['missing']:
+                        reason = 'Gerät vorübergehend nicht verfügbar'
+                    elif not target['scene']:
+                        reason = 'Ein/Aus oder Szene fehlt unter Schreibrechte'
+                    elif step['function'] not in options.get(eid, []):
+                        reason = 'Helligkeit fehlt in Anzeige oder Schreibrechten'
+                    else:
+                        continue
+                    message = f'{eid} · {reason}'
+                    if message not in reasons:
+                        reasons.append(message)
+                problems[str(scene['slot'])] = reasons or [
+                    'Gerät oder HA-Bereich geändert. Ziele prüfen und die Zuordnung erneut speichern.']
+            response.update(options=options,scenes=deepcopy(slots),problems=problems)
         return response
 
     async def dispatch(self,raw,*,token=None,admin_id=None):

@@ -239,6 +239,50 @@ main{gap:6px;padding:6px}
 .order-handle:disabled{opacity:.15;cursor:default}
 .order-handle i{display:block;width:4px;height:4px;background:currentColor;border-radius:50%}
 .order-list{display:grid;gap:12px}
+
+dialog.display-editor{width:min(1020px,96vw)}
+.display-editor .body{gap:10px;padding:12px}
+.display-editor .order-room{padding:5px;min-width:0}
+.display-editor .order-list{grid-template-columns:minmax(0,1fr)}
+.display-editor .order-heading{display:flex;align-items:center;padding-right:6px}
+.display-editor .order-heading h3{margin:0;padding:0}
+.display-editor .order-heading small{margin-left:auto}
+.display-editor .order-item{display:grid;grid-template-columns:32px minmax(110px,1fr) repeat(4,54px) repeat(3,62px) 57px 58px 42px;gap:2px;align-items:center;min-height:44px}
+.display-editor .order-item+.order-item{border-top:1px solid var(--line)}
+.display-editor .order-item:hover{background:var(--soft)}
+.display-editor .order-item .check{justify-content:center;flex-wrap:nowrap;min-height:36px;margin:0;padding:4px;gap:4px}
+.display-editor .order-item .check span{display:none}
+.display-editor .order-item .order-handle{width:32px;min-height:36px}
+.display-editor .channel-name{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.display-editor .column,.display-editor .empty-cell,.display-editor .scene-mark{font-size:12px;text-align:center;color:var(--muted)}
+.display-editor .scene-mark.granted{color:var(--a);font-weight:650}
+.display-editor .order-item.column-head{min-height:30px}
+.display-editor .column-head .column:nth-child(2){text-align:left}
+.display-editor .profile-actions{gap:6px;flex-wrap:wrap}
+.display-editor .profile-actions select{width:auto;max-width:175px}
+.display-editor .profile-actions button,.display-editor .profile-actions select,.display-editor .order-item button{min-height:34px;padding:4px 8px;font-size:13px}
+.display-editor .sum-options{padding:6px 0}
+.display-editor .order-item .icon{min-width:32px;width:34px}
+.display-editor .column[title]{cursor:help}
+.display-editor .profile-tools{background:var(--soft);border-radius:10px;padding:8px 10px}
+.display-editor .profile-tools summary{cursor:pointer;font-weight:550}
+.display-editor .order-item .check.locked{opacity:.6}
+.display-editor .order-item .check.locked::after{content:'·';font-weight:bold}
+@media(max-width:850px){
+ .display-editor .order-item{grid-template-columns:26px minmax(106px,1fr) repeat(4,43px) repeat(3,50px) 45px 47px 34px}
+ .display-editor .column,.display-editor .scene-mark{font-size:11px}
+}
+@media(max-width:695px){
+ .display-editor .order-item{grid-template-columns:24px minmax(64px,1fr) repeat(4,32px) 32px}
+ .display-editor .order-item .wide-cell{display:none}
+ .display-editor .order-item .order-handle{width:24px}
+ .display-editor .order-item .check{padding:2px}
+ .display-editor .body{padding:7px}
+ .display-editor .channel-name{font-size:13px}
+ .display-editor .order-heading small{display:none}
+ .display-editor .order-item .icon{margin:0}
+ .display-editor .order-item .channel-name.granted::before{content:'★ ';color:var(--a)}
+}
 .order-list.moving{cursor:grabbing;user-select:none}
 .moving .order-handle{cursor:grabbing}
 .order-source{background:var(--soft);outline:1px dashed var(--a);border-radius:9px}
@@ -929,16 +973,12 @@ class IrisMatrix extends HTMLElement {
       const areas = this.displayAreas(item);
       for (const area of areas) {
         inside.append(E('h3', area.name));
-        for (const e of area.items) {
-          const n = div('entity');
-          n.append(
-              E('strong', e.name),
-              E('small',
-                e.id + ' · ' +
-                    this.effective.get(item.id).get(e.id).map(r => this.origin(r)).join(', ')),
-              btn(e.id.startsWith('light.') ? 'Funktionsfreigaben' : e.id.startsWith('switch.') ? 'Ein/Aus' : 'Nur Anzeige',
-                  () => this.functions(item, e), '',
-                  e.id.startsWith('light.') ? 'tune-variant' : 'eye-outline'));
+        for (const group of this.deviceRows(area)) {
+          const primary=group.values.output;
+          const values=group.items.map(e=>({power:'W',energy:'kWh',energy_returned:'Rückspeisung'})[e.row_kind]||
+            (e===primary?e.light?'Licht':'Ein/Aus':e.name));
+          const n=add(div('line'),E('strong',group.name,'grow'),E('small',values.join(' · ')),
+            primary?.light?btn('Lichtwerte',()=>this.functions(item,primary)):btn('Sichtbarkeit',()=>this.profile(item)));
           inside.append(n)
         }
       }
@@ -991,7 +1031,7 @@ class IrisMatrix extends HTMLElement {
       tabs.replaceChildren();
       for(const i of [1,2,3]){
         const s=slots.find(v=>v.slot===i), active=running() && data.run.slot===i;
-        const b=btn(i+'  '+(s?short(s.name)||'…':'–'),()=>{number=i;draw()},number===i?'on':'',active?'play':null);
+        const b=btn(i+'  '+(s?short(s.name)||'…':'–')+(s && data.problems?.[i]?' ⚠':''),()=>{number=i;draw()},number===i?'on':'',active?'play':null);
         b.title=s?.name || 'Freier Platz';
         b.setAttribute('aria-pressed',String(number===i));
         tabs.append(b)
@@ -1025,7 +1065,7 @@ class IrisMatrix extends HTMLElement {
       const run=data.run, active=running();
       const names={completed:'Fertig',stopped:'Gestoppt',running:'Läuft',manual:'Manuell geändert',changed:'Zuordnung geändert',locked:'Gesperrt',unconfirmed:'Nicht bestätigt',revoked:'Widerrufen',busy:'Belegt'};
       status.textContent=run?'Taste '+run.slot+' · '+names[run.status]+' · '+run.completed+' / '+run.total:'Keine Szene aktiv';
-      save.disabled=!dirty || active;
+      save.disabled=(!dirty && !Object.keys(data.problems||{}).length) || active;
       editor.inert=active;
       if(active && play.parentElement!==m.foot) m.foot.prepend(play);
       if(!active && play.parentElement===m.foot) status.parentElement.append(play);
@@ -1049,8 +1089,18 @@ class IrisMatrix extends HTMLElement {
       editor.replaceChildren();
       updateTabs();
       const s=selected(), targets=Object.keys(data.options);
+      const access=btn('Schreibrechte öffnen',()=>{
+        if(dirty)return m.fail('Bitte erst speichern oder den Entwurf schließen.');
+        m.close();this.access(device)
+      });
+      if(s && data.problems?.[number]){
+        const warn=add(div('note'),E('strong','Diese Taste ist auf dem Pico ausgeblendet.'));
+        for(const issue of data.problems[number])warn.append(E('p',issue));
+        warn.append(access);editor.append(warn)
+      }
       if(!s){
         const presets=div('line');
+        if(!targets.length)presets.append(access);
         if(targets.length)presets.append(btn('Szene anlegen',()=>preset(false),'','plus'));
         if(targets.some(id=>data.options[id].includes('helligkeit')))
           presets.append(btn('Morgenroutine',()=>preset(true),'','weather-sunset-up'));
@@ -1981,8 +2031,41 @@ class IrisMatrix extends HTMLElement {
                     this.propose(next, m, [], render)
                   }, 'primary'))
   }
+  deviceRows(area) {
+    const groups=new Map(),outputs=new Map();
+    const seen=new Set(area.selected.map(e=>e.id));
+    for(const e of area.items){
+      if(!e.row_kind && !e.id.startsWith('light.') && !e.id.startsWith('switch.'))continue;
+      if(!outputs.has(e.device))outputs.set(e.device,new Set());
+      outputs.get(e.device).add(e.row_id)
+    }
+    for(const e of area.items){
+      const main=e.id.startsWith('light.')||e.id.startsWith('switch.');
+      const ids=outputs.get(e.device);
+      let key=e.row_id;
+      if(!e.row_kind && !main){
+        if(ids?.size===1)key=[...ids][0];
+        else if(e.device.startsWith('v:'))key=e.device;
+        else if(!area.id && e.family==='rest')key=REST_GROUP
+      }
+      if(!groups.has(key))groups.set(key,{id:key,name:key===REST_GROUP?'REST-Sensoren':e.device_name||e.name,
+        items:[],selected:[],values:{},others:[]});
+      const g=groups.get(key);
+      g.items.push(e);
+      if(seen.has(e.id))g.selected.push(e);
+      if(e.row_kind||main){
+        g.name=e.row_name||e.name;
+        g.values[main?'output':e.row_kind]=e
+      }else g.others.push(e)
+    }
+    for(const group of groups.values()){
+      if(group.items.length===1 && !group.values.output)group.name=group.items[0].name
+    }
+    return [...groups.values()]
+  }
   profile(d) {
     const m=this.modal('Sichtbarkeit · '+this.target(d));
+    m.dialog.classList.add('display-editor');
     const note=E('small','','grow');
     note.setAttribute('role','status');
     const list=div('order-list');
@@ -1998,9 +2081,9 @@ class IrisMatrix extends HTMLElement {
     for(const [k,name] of Object.entries({home:'Gesamtverbrauch',rooms:'Raumverbrauch',power:'Leistung (W)',today:'Heute (kWh)'}))
       options.append(toggle(name,meter[k],on=>meter[k]=on));
     const reset=btn('Messauswahl löschen',()=>{meter.sources={};updateMeter();render()});
-    const settings=add(E('details'),E('summary','Verbrauchsanzeige'),options,
+    const settings=add(E('details'),E('summary','Verbrauchsanzeige und Sammelauswahl'),options,
       E('small','Wähle unten je Raum die Messkanäle. Auch ausgeblendete Geräte können zur Summe beitragen. Bei hintereinander angeschlossenen Zählern nur einen auswählen. Fehlende Werte erscheinen als Strich.'),reset);
-    settings.open=true;
+    settings.classList.add('profile-tools');
     const allMeters=btn('Alle Messkanäle auswählen',()=>{
       meter.sources={};
       for(const e of this.data.entities)if(e.channel && e.area_id)meter.sources[e.channel]=e.area_id;
@@ -2019,9 +2102,36 @@ class IrisMatrix extends HTMLElement {
       this.change();render();
       note.textContent='Anzeige im Entwurf. Nach dem Speichern Schreibrechte an der Kopplung wählen.'
     });
-    m.body.append(settings,add(div('line'),showAll,E('small','Alle unterstützten Funktionen werden im Profil sichtbar. Schreibrechte bleiben separat.')));
-    m.body.append(E('p','Ziehe Räume oder sichtbare Geräte am Griff in die gewünschte Reihenfolge. Die Raumzuordnung bleibt in Home Assistant. Alternativ nutze ↑ und ↓ am Griff.'),
-      list);
+    settings.append(showAll);
+    const clients=this.paired.filter(c=>c.entry_id===d.id);
+    let device=clients[0],sceneStatus=null;
+    const actions=div('line profile-actions'),summary=E('small','','grow');
+    const open=fn=>{
+      if(this.dirty)return m.fail('Bitte zuerst über Fertig und Speichern den Entwurf übernehmen.');
+      m.close();fn()
+    };
+    const shortcuts=async()=>{
+      if(!device)return;
+      const selected=device;
+      sceneStatus=null;
+      summary.textContent='Szenen werden geladen …';
+      try{
+        const data=await this.ha.callWS({type:'irispico/pair/scenes',device_id:selected.id,request:{action:'get'}});
+        if(device!==selected || !m.dialog.open)return;
+        sceneStatus=data;
+        const count=data.slots.length,blocked=data.scenes.length-count;
+        summary.textContent=count+' von 3 Tasten sichtbar'+(blocked?' · '+blocked+' gesperrt':
+          Object.keys(data.options).length?'':' · Noch kein Gerät für Szenen freigegeben');
+        render()
+      }catch(err){if(device===selected)summary.textContent='Szenenstatus nicht verfügbar.'}
+    };
+    if(device){
+      const picker=select(clients.map(v=>[v.id,v.label]),device.id,'Kopplung für Szenen');
+      picker.onchange=()=>{device=clients.find(v=>v.id===picker.value);shortcuts();render()};
+      actions.append(picker,summary,btn('Schreibrechte',()=>open(()=>this.access(device))),
+        btn('Szenen bearbeiten',()=>open(()=>this.sceneDialog(device)),'primary'))
+    }else actions.append(E('small','Für die Szenentasten zuerst ein Gerät mit diesem Display koppeln.'));
+    m.body.append(actions,settings,E('small','Pro Ausgang eine Zeile. W und kWh zeigen Leistung und Zählerstand. R steht für Rückspeisung. Weitere Werte und HA-Kennungen findest Du über die drei Punkte.'),list);
     m.foot.append(note,btn('Fertig',m.close,'primary'));
     let cancel=null;
     m.dialog.addEventListener('close',()=>cancel?.(),{once:true});
@@ -2033,6 +2143,10 @@ class IrisMatrix extends HTMLElement {
       if(stale.length)list.append(add(div('card'),E('span','Messquellen fehlen oder wurden verschoben. Die betroffenen Summen bleiben leer.'),
         btn('Fehlende Quellen entfernen',()=>{for(const [key] of stale)delete meter.sources[key];updateMeter();render()})));
       const areas=this.displayAreas(d,true);
+      for(const area of areas){
+        area.groups=this.deviceRows(area);
+        area.selected=area.groups.flatMap(g=>g.selected)
+      }
       const movable=areas.filter(a=>a.id && a.selected.length);
       const blocked=areas.some(a=>a.selected.some(e=>e.missing));
       if(blocked) note.textContent='Fehlende Geräte schützen die gespeicherte Reihenfolge.';
@@ -2049,7 +2163,7 @@ class IrisMatrix extends HTMLElement {
           page.items.push({entity_id:e.id})
         }
         // Keep aliases, hidden rows and page boundaries. Only permute visible positions.
-        const ordered=room ? items.flatMap(a=>a.selected) : items;
+        const ordered=items.flatMap(a=>a.selected);
         const byId=new Map(pages.flatMap(p=>p.items.map(v=>[v.entity_id,v])));
         const keys=new Set(ordered.map(e=>e.id));
         let next=0;
@@ -2127,7 +2241,7 @@ class IrisMatrix extends HTMLElement {
       const cards=[];
       for(const area of areas) {
         const card=div('card order-room'), heading=div('order-heading');
-        heading.append(handle(card,area,movable,cards,true),E('h3',area.name),E('small',area.selected.length+' sichtbar'));
+        heading.append(handle(card,area,movable,cards,true),E('h3',area.name),E('small',area.groups.filter(g=>g.selected.length).length+' sichtbar'));
         card.append(heading);
         const channels=new Map();
         for(const e of area.items) if(e.channel && (!channels.has(e.channel)||e.quantity==='power')) channels.set(e.channel,e);
@@ -2150,19 +2264,117 @@ class IrisMatrix extends HTMLElement {
           }));
           sync();card.append(choices)
         }
-        const rows=[];
-        for(const e of area.items) {
-          const row=div('order-item');
-          const line=this.visibility(d,e,()=>{this.change();render()},true);
-          line.append(E('small',e.id));
-          row.append(handle(row,e,area.selected,rows,false),line);
-          card.append(row)
+        const rows=[],visible=area.groups.filter(g=>g.selected.length);
+        const headers=[['',''],['Gerät','Eine Zeile pro Gerät oder Ausgang'],['Gerät','Lampe, Schalter oder einzelnen Sensor anzeigen'],['W','Leistung'],['kWh','Energiebezug'],['R','Rückspeisung in kWh'],['Dimmen','Helligkeit'],['Weiß','Gelb links, Weiß rechts'],['RGB','RGB-Farbe'],['Summe','In die Verbrauchssumme aufnehmen'],['Szene','Freigabe der gewählten Kopplung'],['','Weitere Werte']];
+        const columns=div('order-item column-head');
+        for(const [i,[text,title]] of headers.entries()){
+          const cell=E('span',i===1?'Name':text,'column'+(i>=6&&i<=10?' wide-cell':''));
+          cell.title=title;columns.append(cell)
+        }
+        card.append(columns);
+        const refresh=()=>{this.change();render()};
+        const empty=()=>E('span','–','empty-cell');
+        for(const group of area.groups){
+          const {values:v}=group,primary=v.output;
+          const name=group.name;
+          const label=E('span',name,'channel-name');
+          const line=div('order-item');
+          line.dataset.channel=group.id;
+          label.title=[name,...group.items.map(e=>e.id)].join(' · ');
+          line.append(handle(line,group,visible,rows,false),label);
+          const permissions=primary&&sceneStatus?.options[primary.id];
+          if(permissions){label.classList.add('granted');label.title+=' · Szene freigegeben'}
+          const assigned=primary && !!this.effective.get(d.id)?.has(primary.id);
+          const valueCell=(e,title,full=false)=>{
+            if(!e)return empty();
+            const check=this.visibility(d,e,refresh,true);
+            const c=check.firstChild;
+            c.setAttribute('aria-label',name+' · '+title);
+            if(e.light && !c.disabled) c.addEventListener('change',()=>{
+              if(c.checked && e.light.functions.includes('ein_aus') && !this.model.lights[d.id]?.[e.id]){
+                const lights=this.model.lights[d.id]||={};
+                lights[e.id]={anzeigen:['ein_aus'],pruefen:[]};
+                refresh()
+              }
+            });
+            check.lastChild.textContent=title;
+            check.title=e.id+(c.disabled?e.missing?' · Nicht verfügbar':' · Über Tag zugeordnet':'');
+            if(c.disabled) check.classList.add('locked');
+            if(full)check.append(E('small',e.id));
+            return check
+          };
+          const lightCell=(f,title)=>{
+            if(!primary?.light?.functions.includes(f))return empty();
+            const c=E('input');c.type='checkbox';
+            c.checked=assigned && !!this.model.lights[d.id]?.[primary.id]?.anzeigen.includes(f);
+            c.disabled=!assigned||primary.missing;
+            c.setAttribute('aria-label',name+' · '+title);
+            c.onchange=()=>{
+              const lights=(this.model.lights[d.id]||={});
+              const grant=(lights[primary.id]||={anzeigen:[],pruefen:[]});
+              grant.anzeigen=primary.light.functions.filter(k=>k===f?c.checked:grant.anzeigen.includes(k));
+              if(!grant.anzeigen.length&&!grant.pruefen.length)delete lights[primary.id];
+              if(!Object.keys(lights).length)delete this.model.lights[d.id];
+              refresh()
+            };
+            const cell=add(E('label',undefined,'check'),c,E('span',title));
+            cell.title=assigned?title+' anzeigen':'Erst die Lampe auswählen';
+            return cell
+          };
+          const channel=v.power?.channel||v.energy?.channel;
+          const sumCell=()=>{
+            if(!channel)return empty();
+            const cell=toggle('In Summe aufnehmen',meter.sources[channel]===area.id,on=>{
+              if(on)meter.sources[channel]=area.id;else delete meter.sources[channel];render()
+            });
+            cell.firstChild.setAttribute('aria-label',name+' · Summe');
+            cell.title='In die Verbrauchssumme aufnehmen';
+            return cell
+          };
+          const mark=E('span',!primary||!device?'–':!sceneStatus?'…':permissions?'Ja':'Nein','scene-mark'+(permissions?' granted':''));
+          mark.title='Szenenfreigabe der gespeicherten Kopplung';
+          const more=()=>{
+            const detail=this.modal(name);
+            const draw=()=>{
+              detail.body.replaceChildren();
+              const extra=(e,title)=>{
+                if(!e)return;
+                const cell=valueCell(e,title,true);
+                cell.firstChild.addEventListener('change',draw);
+                detail.body.append(cell)
+              };
+              extra(primary,'Gerät anzeigen');
+              extra(v.power,'Leistung · W');extra(v.energy,'Energie · kWh');extra(v.energy_returned,'Rückspeisung · kWh');
+              if(primary?.light){
+                for(const [f,title] of Object.entries(this.lightNames())){
+                  if(!primary.light.functions.includes(f))continue;
+                  const cell=lightCell(f,title);
+                  cell.firstChild.disabled=primary.missing||!this.effective.get(d.id)?.has(primary.id);
+                  cell.firstChild.checked=!cell.firstChild.disabled && !!this.model.lights[d.id]?.[primary.id]?.anzeigen.includes(f);
+                  cell.firstChild.addEventListener('change',draw);
+                  detail.body.append(cell)
+                }
+              }
+              if(channel)detail.body.append(sumCell());
+              if(primary)detail.body.append(E('small',permissions?'Für Szenen freigegeben.':'Für Szenen unter Schreibrechte Ein/Aus und Szene aktivieren.'));
+              for(const e of group.others)extra(e,e.name)
+            };
+            draw();detail.foot.append(btn('Fertig',detail.close,'primary'))
+          };
+          line.append(valueCell(primary||(group.items.length===1 && group.others[0]),'Gerät'),valueCell(v.power,'Leistung'),valueCell(v.energy,'Energie'),valueCell(v.energy_returned,'Rückspeisung'));
+          for(const cell of [lightCell('helligkeit','Dimmen'),lightCell('weisslicht','Weiß'),lightCell('rgb','RGB'),sumCell(),mark]){
+            cell.classList.add('wide-cell');line.append(cell)
+          }
+          const extraButton=ib('dots-horizontal','Weitere Werte · '+name,more);
+          if(group.others.some(e=>this.effective.get(d.id)?.has(e.id)))extraButton.classList.add('primary');
+          line.append(extraButton);
+          card.append(line)
         }
         list.append(card)
       }
       m.body.scrollTop=scroll
     };
-    render()
+    render();shortcuts()
   }
 }
 if (!customElements.get('irispico-matrix')) customElements.define('irispico-matrix', IrisMatrix);

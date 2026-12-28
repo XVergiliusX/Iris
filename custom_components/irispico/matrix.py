@@ -15,7 +15,7 @@ from homeassistant.const import ATTR_FRIENDLY_NAME, CONF_NAME
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import area_registry, device_registry, entity_registry
 
-from . import totals
+from . import display_rows, totals
 from .const import CONF_DISPLAY_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,7 +73,8 @@ def _entries(hass):
 
 def _revision(entries, rows):
     data = [(e.entry_id, e.unique_id, dict(e.data), dict(e.options)) for e in entries]
-    data.append([(r['id'], r['device'], r['missing'], r.get('light'), r.get('area_id'), r.get('area'), r.get('name')) for r in rows])
+    data.append([(r['id'], r['device'], r['missing'], r.get('light'), r.get('area_id'), r.get('area'), r.get('name'),
+                  r.get('row_id'), r.get('row_name'), r.get('row_kind')) for r in rows])
     return sha256(json.dumps(data, sort_keys=True, separators=(',', ':'),
                              ensure_ascii=True).encode()).hexdigest()
 
@@ -391,8 +392,10 @@ def _read(hass):
             row['light'] = _capabilities(state)
         if ent and ent.platform == 'shelly' and eid.startswith(('light.', 'switch.')):
             row['output'] = True
+        display_rows.identify(row, ent)
         totals.annotate(row, ent)
         rows.append(row)
+    display_rows.finalize(rows)
     origins = _model(raw, {r["id"] for r in rows}, dids, devices, raw['groups'])
     for did, items in actual.items():
         for eid in items:
