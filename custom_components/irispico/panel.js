@@ -1425,8 +1425,11 @@ class IrisMatrix extends HTMLElement {
           if (!m.dialog.open) return;
           const nodes=[];
           const values=x=>[ ['power_w','W'],['today_kwh','kWh heute'] ].map(([k,u])=>{
-            const f=x[k];
-            return (Number.isFinite(f?.value)?f.value.toLocaleString('de-DE',{maximumFractionDigits:3}):'–')+' '+u+(f?.status==='veraltet'?' (alt)':'')
+            const metric=x[k];
+            const partial=metric?.status==='unbekannt' && metric.value===null && Number.isFinite(metric.partial?.value);
+            const f=partial?metric.partial:metric;
+            const value=Number.isFinite(f?.value)?f.value.toLocaleString('de-DE',{maximumFractionDigits:3}):'–';
+            return value+' '+u+(partial?'*':'')+(f?.status==='veraltet'?' (alt)':'')
           }).join(' · ');
           nodes.push(add(div('card'),E('strong','Gesamt · '+values(v.home))));
           for(const room of v.rooms) {
@@ -2082,7 +2085,7 @@ class IrisMatrix extends HTMLElement {
       options.append(toggle(name,meter[k],on=>meter[k]=on));
     const reset=btn('Messauswahl löschen',()=>{meter.sources={};updateMeter();render()});
     const settings=add(E('details'),E('summary','Verbrauchsanzeige und Sammelauswahl'),options,
-      E('small','Wähle unten je Raum die Messkanäle. Auch ausgeblendete Geräte können zur Summe beitragen. Bei hintereinander angeschlossenen Zählern nur einen auswählen. Fehlende Werte erscheinen als Strich.'),reset);
+      E('small','Wähle unten je Raum die Messkanäle. Auch ausgeblendete Geräte können zur Summe beitragen. Bei hintereinander angeschlossenen Zählern nur einen auswählen.'),reset);
     settings.classList.add('profile-tools');
     const allMeters=btn('Alle Messkanäle auswählen',()=>{
       meter.sources={};
@@ -2140,7 +2143,7 @@ class IrisMatrix extends HTMLElement {
       const scroll=m.body.scrollTop;
       list.replaceChildren();
       const stale=Object.entries(meter.sources).filter(([key,area])=>!this.data.entities.some(e=>e.channel===key && e.area_id===area));
-      if(stale.length)list.append(add(div('card'),E('span','Messquellen fehlen oder wurden verschoben. Die betroffenen Summen bleiben leer.'),
+      if(stale.length)list.append(add(div('card'),E('span','Einige Messquellen lassen sich keinem Bereich zuordnen.'),
         btn('Fehlende Quellen entfernen',()=>{for(const [key] of stale)delete meter.sources[key];updateMeter();render()})));
       const areas=this.displayAreas(d,true);
       for(const area of areas){

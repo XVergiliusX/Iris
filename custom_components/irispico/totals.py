@@ -22,6 +22,20 @@ def annotate(row, ent):
         row['quantity'] = m[2]
 
 
+def follow_areas(profiles, rows):
+    """Resolve selected channels in the display snapshot, never change HA or grants."""
+    areas = {}
+    for row in rows:
+        if 'channel' in row:
+            areas.setdefault(row['channel'], set()).add(row['area_id'])
+    for options in profiles.values():
+        sources = options.get('sources', {})
+        for key in sources:
+            current = areas.get(key)
+            if current and len(current) == 1:
+                sources[key] = next(iter(current))
+
+
 def validate(options, rows, previous):
     if options == {}:
         return {}
@@ -130,11 +144,20 @@ class Totals:
                     ids = channels.get(key, {}).get(kind, [])
                     if len(ids) == 1 and (item := self._value(ids[0], kind, now)) is not None:
                         values.append(item)
-                if values and len(values) == len(keys):
-                    oldest = min(at for _, at in values)
-                    result[field] = dict(value=round(sum(n for n, _ in values), 6),
-                                         status='veraltet' if now - oldest > timedelta(minutes=3) else 'aktuell',
-                                         at=oldest.isoformat(timespec='seconds').replace('+00:00','Z'))
+                if not values:
+                    continue
+                oldest = min(at for _, at in values)
+                total = sum(n for n, _ in values)
+                if not isfinite(total):
+                    continue
+                reading = dict(value=round(total, 6),
+                               status='veraltet' if now - oldest > timedelta(minutes=3) else 'aktuell',
+                               at=oldest.isoformat(timespec='seconds').replace('+00:00','Z'))
+                if len(values) == len(keys):
+                    result[field] = reading
+                else:
+                    # Legacy readers must never display a partial sum as complete.
+                    result[field]['partial'] = reading
             return result
         if options.get('home'):
             view['home'] = measure(list(sources))

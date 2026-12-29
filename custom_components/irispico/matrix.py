@@ -404,6 +404,7 @@ def _read(hass):
     origins = _model(raw, {r["id"] for r in rows}, dids, devices, raw['groups'])
     _read_lights(raw, displays, actual, origins, rows, legacy)
     raw['meters'] = {e.entry_id: deepcopy(e.options.get('meters', {})) for e in entries}
+    totals.follow_areas(raw['meters'], rows)
     data = {'revision': _revision(entries, rows), 'displays': displays,
             'entities': rows, 'iris': raw}
     return entries, data, actual, origins, devices

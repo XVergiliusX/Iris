@@ -2,7 +2,7 @@
 
 Iris verbindet externe Displays mit Home Assistant. Die Räume folgen den HA-Bereichen. Administratoren wählen pro Display die sichtbaren Geräte, Lichtwerte und Verbrauchssummen aus.
 
-**Version 0.26.0** unterstützt Einzelbefehle, Raumschaltung und drei Szenentasten je HTTPS-Kopplung für kompatible Shelly-Leuchten und Shelly-Schaltausgänge. Jede Kopplung startet mit Lesezugriff. Beim Update bleiben die gespeicherten Freigaben erhalten. Iris erteilt keine zusätzlichen Rechte. Ein Gerät mit Schreibrechten kann reale Verbraucher einschalten oder abschalten. Prüfe deshalb vor der Freigabe, welche Verbraucher an den angezeigten Ausgängen hängen. Die Zuordnung von Verbrauchern zu Steckdosen kann Iris nicht feststellen.
+**Version 0.27.0** unterstützt Einzelbefehle, Raumschaltung und drei Szenentasten je HTTPS-Kopplung für kompatible Shelly-Leuchten und Shelly-Schaltausgänge. Jede Kopplung startet mit Lesezugriff. Beim Update bleiben die gespeicherten Freigaben erhalten. Iris erteilt keine zusätzlichen Rechte. Ein Gerät mit Schreibrechten kann reale Verbraucher einschalten oder abschalten. Prüfe deshalb vor der Freigabe, welche Verbraucher an den angezeigten Ausgängen hängen. Die Zuordnung von Verbrauchern zu Steckdosen kann Iris nicht feststellen.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Getestet mit Home Assistant Core 2026.12.3. Wähle einen Installationsweg.
 - **[Marketplace](https://www.home-assistant.io/integrations/marketplace/)** – Verbinde GitHub im Marketplace, füge `https://github.com/XVergiliusX/Iris` über einen Link als eigene Integration hinzu und installiere Iris. Folge der Aufforderung zum Neustart von Home Assistant. Lasse GitHub für die Updateprüfung verbunden.
 - **Manuell** – Lade den Quellcode eines [Releases](https://github.com/XVergiliusX/Iris/releases) herunter. Kopiere daraus nur `custom_components/irispico` in den entsprechenden Ordner im Konfigurationsverzeichnis von Home Assistant. Die Datei `custom_components/irispico/manifest.json` muss dort direkt erreichbar sein. Starte Home Assistant neu. Bei manueller Installation musst Du Updates selbst einspielen.
 
-## Update von 0.22.0 bis 0.25.0
+## Update von 0.22.0 bis 0.26.0
 
 Deine vorhandenen Displayprofile und lokalen Kopplungen bleiben erhalten. Für das Update musst Du die Integration weder entfernen noch neu einrichten. Erstelle vor dem Update eine Sicherung. Bei einer vom Marketplace verwalteten Installation findest Du neue Versionen unter **Einstellungen → Updates**. Starte nach der Installation Home Assistant neu. Der optionale HTTPS-Zugang bleibt ohne Konfiguration ausgeschaltet.
 
@@ -34,7 +34,9 @@ Verschiebe die Zeile am Griff mit den sechs Punkten oder nutze dort die Pfeiltas
 2. Aktiviere **Raumsumme** je Bereich oder wähle unter **Messquellen** einzelne Kanäle aus. **Alle Messkanäle auswählen** übernimmt die erkannten Kanäle mit HA-Bereich. Messgeräte dürfen in der Geräteliste ausgeblendet bleiben. Wähle bei in Reihe liegenden Zählern nur eine Messstelle.
 3. Bestätige mit **Fertig → Speichern → Jetzt speichern**. Klappe das Display auf und kontrolliere unter **Räume** die Vorschau.
 
-Die Summe umfasst die ausgewählten nativen Shelly-Messkanäle. Rückspeisezähler und separate REST-Werte werden nicht addiert. Die Tagesenergie ergibt sich aus dem Zählerverlauf im HA-Recorder seit Mitternacht in Europe/Berlin. Die erste Abfrage kann kurzzeitig leer sein. Bei fehlenden oder mehrdeutigen Werten bleibt die betroffene Summe unbekannt. Prüfe nach einem Raumwechsel die Quellenauswahl. REST-Sensoren ohne Gerätekennung und Bereich sind in der Geräteübersicht separat zusammengefasst.
+Die Summe umfasst die ausgewählten nativen Shelly-Messkanäle. Rückspeisezähler und separate REST-Werte werden nicht addiert. Die Tagesenergie ergibt sich aus dem Zählerverlauf im HA-Recorder seit Mitternacht in Europe/Berlin. Die erste Abfrage kann kurzzeitig leer sein. Ein ausgewählter Messkanal folgt seinem HA-Bereich automatisch, wenn die Zuordnung eindeutig ist. Die Schaltrechte bleiben dabei unverändert. REST-Sensoren ohne Gerätekennung und Bereich sind in der Geräteübersicht separat zusammengefasst.
+
+**Ein Stern kennzeichnet eine Teilsumme.** Bei `384 W*` melden einige der ausgewählten Messkanäle zusammen 384 W. Für mindestens einen weiteren Kanal fehlt ein eindeutiger Wert. Sobald alle Werte vorliegen, verschwindet der Stern. Fehlen alle Werte, erscheint ein Strich. Ein tatsächlich gemessener Nullwert zählt mit. Iris bewertet Haus und Räume sowie Leistung und Tagesenergie unabhängig voneinander. Fehlt bei einem Zähler der Stand zu Mitternacht, kann die Leistung vollständig sein, während etwa `1,25 kWh*` nur einen Teil des Tagesverbrauchs erfasst.
 
 ## Schreibrechte für eine Kopplung
 
@@ -91,6 +93,8 @@ Die Vorschau im HA-Frontend funktioniert ohne gekoppelten Client. Die lokale HTT
 5. Verbinde den Client direkt mit dem HTTPS-Ziel, im Beispiel `https://iris.home.arpa:8443`. Starte eine neue Kopplung. Lokale Zugänge und HTTPS-Zugänge sind getrennt.
 
 Unter `/api/irispico/device/` bleiben über HTTPS `POST start`, `POST poll` und die Leseabrufe `GET home`, `GET state` und `GET commands` verfügbar. Für Einzel-, Raum- und Szenenbefehle sendet ein kompatibler Client bei `GET home`, `GET commands`, `POST commands`, `POST room`, `GET scenes` und `POST scenes` zusätzlich zum Gerätetoken den Header `X-Iris-Control: individual-v1`. Das aktuelle Einmalticket ist an Kopplung und Konfigurationsstand gebunden und gilt höchstens zehn Sekunden. Der nächste Abruf im Steuermodus ersetzt es. Bei unbestätigtem Ergebnis den Zustand neu abrufen und niemals automatisch erneut schalten.
+
+`GET home` kann für `home` und einzelne Räume bei `power_w` und `today_kwh` ein zusätzliches Objekt `partial` liefern. Es enthält `value`, `status` und `at` für die verfügbaren Quellen. Der äußere Wert bleibt dann `null` mit Status `unbekannt`, damit ältere Clients keine unmarkierte Teilsumme anzeigen. Vollständige Werte und komplett fehlende Messungen behalten ihr bisheriges Format.
 
 Einträge in `GET home` können zusätzlich `row_id`, `row_name` und für Messwerte `quantity` mit `power`, `energy` oder `energy_returned` enthalten. Gruppiere nur innerhalb eines Raums nach gleicher Zeilenkennung. Für Befehle gilt weiter die originale freigegebene `entity_id`. Eine gemeinsame Zeile gibt keine zusätzlichen Funktionen frei.
 
